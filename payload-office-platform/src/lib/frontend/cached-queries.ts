@@ -841,7 +841,9 @@ const getCachedSearchVocabularyByCity = memoizeByCity((citySlug) =>
 
 export function getCachedSearchVocabulary(citySlug: string): Promise<SearchVocabulary> {
   const city = canonicalCitySlug(citySlug)
-  return getCachedSearchVocabularyByCity(city)()
+  return coalesceInFlight(['search-vocabulary', city].join(' '), () =>
+    getCachedSearchVocabularyByCity(city)(),
+  )
 }
 
 export type SearchFallback = Readonly<{

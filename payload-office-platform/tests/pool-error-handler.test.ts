@@ -123,6 +123,40 @@ describe('attachPoolErrorHandler', () => {
     expect(setKeepAlive).toHaveBeenCalledWith(true, 10_000)
   })
 
+  it('Web 进程配置 DB_STATEMENT_TIMEOUT_MS 时自动补齐 pool 与已建 client 的 query_timeout，迁移进程保持未设置', () => {
+    const prevStmt = process.env.DB_STATEMENT_TIMEOUT_MS
+    const prevQuery = process.env.DB_QUERY_TIMEOUT_MS
+    try {
+      delete process.env.DB_QUERY_TIMEOUT_MS
+      process.env.DB_STATEMENT_TIMEOUT_MS = '30000'
+
+      const existingClient = Object.assign(new EventEmitter(), {
+        connectionParameters: { query_timeout: false as number | false },
+      })
+      const pool = Object.assign(new EventEmitter(), {
+        options: {} as Record<string, unknown>,
+        _clients: [existingClient],
+      })
+      attachPoolErrorHandler(makePayload(pool) as never)
+
+      expect(pool.options.query_timeout).toBe(35_000)
+      expect(existingClient.connectionParameters.query_timeout).toBe(35_000)
+
+      delete process.env.DB_STATEMENT_TIMEOUT_MS
+      const migratePool = Object.assign(new EventEmitter(), {
+        options: {} as Record<string, unknown>,
+        _clients: [],
+      })
+      attachPoolErrorHandler(makePayload(migratePool) as never)
+      expect(migratePool.options.query_timeout).toBeUndefined()
+    } finally {
+      if (prevStmt === undefined) delete process.env.DB_STATEMENT_TIMEOUT_MS
+      else process.env.DB_STATEMENT_TIMEOUT_MS = prevStmt
+      if (prevQuery === undefined) delete process.env.DB_QUERY_TIMEOUT_MS
+      else process.env.DB_QUERY_TIMEOUT_MS = prevQuery
+    }
+  })
+
   it('同一个 client 重复 connect 不重复挂', () => {
     const pool = new EventEmitter()
     const payload = makePayload(pool)

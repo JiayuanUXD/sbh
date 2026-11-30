@@ -31,9 +31,14 @@
 
 import type { Payload } from 'payload'
 
+import { resolveQueryTimeoutMs } from './db-pool-options'
+
 type ClientLike = {
   on?: (event: 'error', listener: (err: Error) => void) => unknown
   release?: (err?: Error | boolean) => void
+  connectionParameters?: {
+    query_timeout?: number | false
+  }
   connection?: {
     stream?: {
       setKeepAlive?: (enable?: boolean, initialDelay?: number) => unknown
@@ -45,6 +50,7 @@ type PoolOptionsLike = {
   keepAlive?: boolean
   keepAliveInitialDelayMillis?: number
   connectionTimeoutMillis?: number
+  query_timeout?: number
 }
 
 type PoolLike = {
@@ -70,11 +76,17 @@ export function attachPoolErrorHandler(payload: Payload): void {
 
   // 公网 TencentDB 经 NAT 网关连接时，长时间无流量的 TCP 连接可能被中间设备静默丢弃；
   // 开启 TCP Keep-Alive（10s 起探）让 OS 及时识别半开连接并触发 error 回收，
-  // 配合 connectionTimeoutMillis 避免池满或建连异常时请求无限挂起。
+  // 配合 connectionTimeoutMillis 避免池满或建连异常时请求无限挂起；
+  // Web 进程（注入了 DB_STATEMENT_TIMEOUT_MS / DB_QUERY_TIMEOUT_MS）额外补齐客户端
+  // query_timeout，斩断 PG 服务端 statement_timeout 无法中断的 ClientWrite 占坑。
+  const queryTimeoutMs = resolveQueryTimeoutMs(process.env)
   if (pool.options && typeof pool.options === 'object') {
     pool.options.keepAlive ??= true
     pool.options.keepAliveInitialDelayMillis ??= 10_000
     pool.options.connectionTimeoutMillis ??= 10_000
+    if (queryTimeoutMs !== undefined) {
+      pool.options.query_timeout ??= queryTimeoutMs
+    }
   }
 
   const log = (scope: 'pool' | 'client') => (err: Error) => {
@@ -109,6 +121,14 @@ export function attachPoolErrorHandler(payload: Payload): void {
     if (c[ATTACHED]) return
     c[ATTACHED] = true
     client.connection?.stream?.setKeepAlive?.(true, 10_000)
+    if (
+      queryTimeoutMs !== undefined &&
+      client.connectionParameters &&
+      typeof client.connectionParameters === 'object' &&
+      !client.connectionParameters.query_timeout
+    ) {
+      client.connectionParameters.query_timeout = queryTimeoutMs
+    }
     client.on('error', (err: Error) => {
       log('client')(err)
       queueMicrotask(() => {

@@ -33,6 +33,18 @@ export const IDLE_IN_TRANSACTION_TIMEOUT_MS = 120_000
 const MIN_STATEMENT_TIMEOUT_MS = 1_000
 const MAX_POOL_SIZE = 100
 
+/**
+ * 客户端读取超时相对服务端 `statement_timeout` 的宽限（毫秒）。
+ *
+ * 2026-11-30 生产事故：公网 PG 连接卡在 `wait_event=ClientWrite` 长达 8+ 分钟，
+ * 服务端 `statement_timeout=30000` 无法中断网络写出阻塞，而 node-postgres 默认
+ * 不设 `query_timeout`，导致连接池 19 条可用槽位被永久占满。
+ * 客户端取 `statement_timeout + 5s`（默认 35s）：正常慢查询仍由 PG 优雅返回 57014，
+ * 一旦公网传输卡死超过 35s，pg 客户端立刻 reject 并经 `pg-pool` `release(err)`
+ * 销毁僵尸 TCP 连接、归还池配额。
+ */
+export const QUERY_TIMEOUT_BUFFER_MS = 5_000
+
 function parsePositiveInt(name: string, raw: string): number {
   const trimmed = raw.trim()
   if (!/^\d+$/.test(trimmed)) {
@@ -70,6 +82,29 @@ export function resolveStatementTimeoutMs(env: PoolEnv): number | null {
     )
   }
   return value
+}
+
+/**
+ * node-postgres 客户端 `query_timeout`（毫秒），同样**默认不对迁移进程启用**。
+ *
+ * - 显式传 `DB_QUERY_TIMEOUT_MS` 时直接使用（同样受 ≥ 1s 校验）；
+ * - 未显式传但 Web 服务注入了 `DB_STATEMENT_TIMEOUT_MS` 时，自动派生为
+ *   `statementTimeout + QUERY_TIMEOUT_BUFFER_MS`（30s → 35s）；
+ * - 两者皆空（迁移进程 / 本地脚本）返回 `undefined`，不设客户端查询超时。
+ */
+export function resolveQueryTimeoutMs(env: PoolEnv): number | undefined {
+  const raw = env.DB_QUERY_TIMEOUT_MS
+  if (raw !== undefined && raw.trim() !== '') {
+    const value = parsePositiveInt('DB_QUERY_TIMEOUT_MS', raw)
+    if (value < MIN_STATEMENT_TIMEOUT_MS) {
+      throw new Error(
+        `[db-pool-options] DB_QUERY_TIMEOUT_MS 不能小于 ${MIN_STATEMENT_TIMEOUT_MS}，实际为 ${value}`,
+      )
+    }
+    return value
+  }
+  const statementTimeout = resolveStatementTimeoutMs(env)
+  return statementTimeout !== null ? statementTimeout + QUERY_TIMEOUT_BUFFER_MS : undefined
 }
 
 /** 拼出 libpq `options` 会话参数（`-c key=value` 空格分隔）。 */

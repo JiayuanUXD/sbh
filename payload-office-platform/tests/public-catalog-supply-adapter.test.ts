@@ -897,4 +897,92 @@ describe("Payload public catalog supply adapter", () => {
     expect(hp.featuredBuildings.some((b) => b.id >= 224)).toBe(true);
     expect(hp.featuredListings.some((l) => l.id >= 524)).toBe(true);
   });
+
+  it("findBuildingPageSelection 使用极简 slug 次序查询并对并发冷筛选做同城合并", async () => {
+    const adapter = createPayloadSupplyAdapter();
+    let resolveSlugQuery!: (value: { rows: Array<{ id: number; slug: string }> }) => void;
+    let slugQueryCalls = 0;
+    const pageCalls: Array<{ text: string; values: unknown[] }> = [];
+
+    payloadState.query.mockImplementation((text: string, values: unknown[]) => {
+      if (text.includes("SELECT b.id, b.slug") && !text.includes("jsonb_build_object")) {
+        slugQueryCalls++;
+        return new Promise((resolve) => {
+          resolveSlugQuery = resolve;
+        });
+      }
+      pageCalls.push({ text, values });
+      return Promise.resolve({
+        rows: [
+          {
+            result: {
+              supply: [{ id: 2, count: 1, area: 120 }],
+              totalDocs: 1,
+              withStockTotal: 1,
+              withoutStockTotal: 0,
+              unfilteredTotalDocs: 2,
+              facets: { districts: [], businessAreas: [], grades: [], metroLines: [], metros: [] },
+              dimensionHits: {},
+            },
+          },
+        ],
+      });
+    });
+
+    const ctx = createSearchContext("shanghai");
+    const first = adapter.findBuildingPageSelection!(
+      { district: ["jingan"], sort: "stock-desc", page: 1, pageSize: 24 },
+      ctx,
+    );
+    const second = adapter.findBuildingPageSelection!(
+      { grade: ["grade-a"], sort: "area-desc", page: 2, pageSize: 24 },
+      ctx,
+    );
+
+    // 两个并发的不同筛选条件共享同一次全城 slug 次序查询
+    await new Promise((r) => setTimeout(r, 10));
+    expect(slugQueryCalls).toBe(1);
+    resolveSlugQuery({
+      rows: [
+        { id: 1, slug: "b-tower" },
+        { id: 2, slug: "a-tower" },
+      ],
+    });
+
+    const [res1, res2] = await Promise.all([first, second]);
+    expect(res1.totalDocs).toBe(1);
+    expect(res2.totalDocs).toBe(1);
+    expect(slugQueryCalls).toBe(1);
+    expect(pageCalls).toHaveLength(2);
+    // 传给 buildBuildingPageQuery 的 $5 为按 slug.localeCompare 排序后的 [2, 1]
+    expect(pageCalls[0].values[4]).toEqual([2, 1]);
+    expect(pageCalls[1].values[4]).toEqual([2, 1]);
+  });
+
+  it("findHomepageBuildingOverview 并发调用按城市合并为单次全城元数据查询", async () => {
+    const adapter = createPayloadSupplyAdapter();
+    let resolveMeta!: (value: { rows: Record<string, unknown>[] }) => void;
+    let metaCalls = 0;
+
+    payloadState.query.mockImplementation(() => {
+      metaCalls++;
+      return new Promise((resolve) => {
+        resolveMeta = resolve;
+      });
+    });
+
+    const ctx = createSearchContext("shanghai");
+    const p1 = adapter.findHomepageBuildingOverview!(ctx, []);
+    const p2 = adapter.findHomepageBuildingOverview!(ctx, []);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(metaCalls).toBe(1);
+
+    resolveMeta({
+      rows: [{ id: 1, slug: "one", name: "一号楼", city: CITY_SHANGHAI, area_slug: null, cover_id: null }],
+    });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.count).toBe(1);
+    expect(r2.count).toBe(1);
+    expect(metaCalls).toBe(1);
+  });
 });

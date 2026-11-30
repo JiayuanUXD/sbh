@@ -2,7 +2,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { getPayload } from 'payload'
 import config from '@/payload.config'
 import type { Building } from '@/payload-types'
-import { buildBuildingPageQuery, PUBLIC_BUILDING_METADATA_SQL, type BuildingSqlResult } from '@/domain/public-catalog/building-query-sql'
+import {
+  buildBuildingPageQuery,
+  PUBLIC_BUILDING_METADATA_SQL,
+  PUBLIC_BUILDING_SLUG_ORDER_SQL,
+  type BuildingSqlResult,
+} from '@/domain/public-catalog/building-query-sql'
 import { parseBuildingSearchInput } from '@/domain/public-catalog/building-search'
 import { searchBuildingsFiltered } from '@/domain/public-catalog/facade'
 import { mapBuildingCity } from '@/domain/public-catalog/mappers'
@@ -123,6 +128,16 @@ describe.skipIf(!databaseAvailable)('楼盘 SQL 与原目录分面排序逐项�
     expect(rows.map(row => row.id)).toEqual(documents.map(doc => doc.id))
     expect(rows.every(row => mapBuildingCity({ city: row.city })?.citySlug === CITY_SHANGHAI.slug)).toBe(true)
     expect(rows.every(row => row.recommended_order === 0)).toBe(true)
+  })
+
+  it('极简 slug 次序查询与原元数据查询产出完全一致的 slug.localeCompare ID 顺序', async () => {
+    const rows = (await client.query(PUBLIC_BUILDING_SLUG_ORDER_SQL, ['shanghai'])).rows as Array<{
+      id: number
+      slug: string
+    }>
+    const actualOrdered = [...rows].sort((a, b) => a.slug.localeCompare(b.slug)).map(row => row.id)
+    const expectedOrdered = [...documents].sort((a, b) => a.slug.localeCompare(b.slug)).map(doc => doc.id)
+    expect(actualOrdered).toEqual(expectedOrdered)
   })
 })
 
