@@ -257,6 +257,21 @@ test.describe('房源详情 P0', () => {
   test('媒体画廊支持全屏、左右键、Escape 和焦点归还', async ({ page }) => {
     await page.goto(`/listings/${LISTING_SLUG}`)
     const gallery = page.getByRole('region', { name: /详情媒体/ })
+    const mainImg = gallery.locator('.detail-gallery__main-media img')
+    await expect(mainImg).toBeVisible()
+    await expect
+      .poll(async () => mainImg.evaluate((el: HTMLImageElement) => el.naturalWidth))
+      .toBeGreaterThan(0)
+    // 主图直出满铺水印母版（不发 srcset），缩略图条保留 srcset
+    expect(await mainImg.getAttribute('srcset')).toBeNull()
+    expect(
+      await mainImg.evaluate((el: HTMLImageElement) => el.currentSrc === el.src),
+    ).toBe(true)
+    const firstThumbImg = gallery.locator('.detail-gallery__thumbnails img').first()
+    if ((await firstThumbImg.count()) > 0) {
+      expect(await firstThumbImg.getAttribute('srcset')).toBeTruthy()
+    }
+
     const openGallery = gallery.getByRole('button', { name: /查看全屏媒体/ }).first()
     await expect(openGallery).toBeVisible()
     await openGallery.focus()
@@ -264,6 +279,12 @@ test.describe('房源详情 P0', () => {
 
     const dialog = page.getByRole('dialog', { name: /全屏媒体预览/ })
     await expect(dialog).toBeVisible()
+    const dialogImg = dialog.locator('.detail-gallery__dialog-content img')
+    await expect(dialogImg).toBeVisible()
+    expect(await dialogImg.getAttribute('srcset')).toBeNull()
+    expect(
+      await dialogImg.evaluate((el: HTMLImageElement) => el.currentSrc === el.src),
+    ).toBe(true)
     await expect(dialog.getByRole('button', { name: '关闭全屏媒体预览' })).toBeFocused()
     const counter = dialog.getByRole('status')
     const before = await counter.textContent()

@@ -47,17 +47,11 @@ function toRenderableMedia(item: DetailMediaViewModel, title: string): Renderabl
   }
 }
 
-/* 主图 sizes：主栏是弹性轨道，宽度按 .dt-core 推导——
-     ≥1440：容器 1440 − 侧栏 372 − 列间 32 = 1036px
-     1024–1439：100vw − 64(gut) − 404(侧栏+列间)
-     ≤1023：.dt-core 塌成单列，主栏即容器宽（gut 在 <768 是 16、768+ 是 32）
-   写歪了不会报错、只会让浏览器选错档，所以逐档跟着断点写。 */
-const MAIN_IMAGE_SIZES =
-  '(max-width: 767px) 100vw, (max-width: 1023px) calc(100vw - 64px), (max-width: 1439px) calc(100vw - 468px), 1036px'
-
 /* 缩略图轨道一行 5 格（detail.css 的 flex: 0 0 calc((100% - 32px) / 5)），
    ≥1440 时约 201px。这里刻意不写成主图那样的逐档 calc：所有断点下的值都远小于
-   最小派生档 320w，浏览器无论如何都会选同一档，多写的精度不产生任何差别。 */
+   最小派生档 320w，浏览器无论如何都会选同一档，多写的精度不产生任何差别。
+   注意：主图与全屏灯箱刻意不发 srcSet，始终直出带满铺水印的母版（src），
+   避免命中仅打角标水印的 card/hero 派生档（OPT-069 水印消费契约）。 */
 const THUMB_IMAGE_SIZES = '(max-width: 1023px) 20vw, 201px'
 
 /**
@@ -328,9 +322,6 @@ export default function DetailGallery({
                   ref={detectPreHydrationFailure}
                   data-media-id={activeMedia.item.id}
                   src={activeMedia.src}
-                  {...(activeMedia.srcSet
-                    ? { srcSet: activeMedia.srcSet, sizes: MAIN_IMAGE_SIZES }
-                    : {})}
                   alt={activeMedia.alt}
                   loading="eager"
                   /* 详情页的 LCP 元素几乎总是这张主图。它虽然在 SSR 的 HTML 里、
@@ -481,10 +472,9 @@ export default function DetailGallery({
                 抱歉，你的浏览器不支持视频播放。
               </video>
             ) : (
-              /* 全屏查看器：图铺满视口，sizes 给 100vw 让浏览器取最大的一档。 */
+              /* 全屏查看器：直出带满铺水印的母版，不走角标水印派生档。 */
               <img
                 src={activeMedia.src}
-                {...(activeMedia.srcSet ? { srcSet: activeMedia.srcSet, sizes: '100vw' } : {})}
                 alt={activeMedia.alt}
                 onError={() => markFailed(activeMedia.item.id)}
               />
