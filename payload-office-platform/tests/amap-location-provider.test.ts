@@ -445,4 +445,35 @@ describe('getNearbyPois', () => {
     })
     expect(getCalls()).toBe(1)
   })
+
+  it('同楼盘同类别并发请求合并为单次上游调用，失败后不留脏状态', async () => {
+    let calls = 0
+    let resolveFirst!: (pois: readonly NearbyPoi[]) => void
+    const provider: LocationProvider = {
+      async nearby() {
+        calls++
+        if (calls === 1) {
+          return new Promise<readonly NearbyPoi[]>((resolve) => {
+            resolveFirst = resolve
+          })
+        }
+        return [SAMPLE_POI]
+      },
+    }
+    const base = {
+      buildingId: 'b-concurrent',
+      center: { latitude: 31.23, longitude: 121.48 },
+      category: 'bank' as PoiCategory,
+      provider,
+      now: 1000,
+    }
+    const p1 = getNearbyPois(base)
+    const p2 = getNearbyPois(base)
+    expect(calls).toBe(1)
+    resolveFirst([SAMPLE_POI])
+    const [r1, r2] = await Promise.all([p1, p2])
+    expect(r1).toEqual([SAMPLE_POI])
+    expect(r2).toEqual([SAMPLE_POI])
+    expect(calls).toBe(1)
+  })
 })

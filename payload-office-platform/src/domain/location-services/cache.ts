@@ -24,8 +24,14 @@ interface CacheEntry {
   readonly expiresAt: number
 }
 
+/** 进程内缓存容量上限（防止爬虫遍历全站无限占内存） */
+const MAX_CACHE_ENTRIES = 10_000
+
 /** 进程内缓存（模块单例） */
 const store = new Map<string, CacheEntry>()
+
+/** 进行中的同 key 查询（并发合并，结算即摘除，不缓存失败） */
+const inFlight = new Map<string, Promise<readonly NearbyPoi[]>>()
 
 export interface GetNearbyPoisInput {
   /** 楼盘 ID（用于 building.updated 失效） */
@@ -43,7 +49,8 @@ export interface GetNearbyPoisInput {
 /**
  * 获取周边 POI：命中缓存直接返回，否则调 provider 并缓存（24h）。
  *
- * 失败（provider 抛错）不写入缓存，调用方下次仍会重试。
+ * 同一缓存键并发请求自动合并为一次上游调用；失败（provider 抛错）不写入缓存，
+ * 调用方下次仍会重试。
  */
 export async function getNearbyPois(
   input: GetNearbyPoisInput,
@@ -54,14 +61,31 @@ export async function getNearbyPois(
   if (hit !== undefined && hit.expiresAt > now) {
     return hit.pois
   }
-  const pois = await input.provider.nearby({
-    center: input.center,
-    category: input.category,
-    limit: 5,
-  })
-  // 成功才缓存；失败时 provider 已抛错，不会执行到这里
-  store.set(key, { pois, expiresAt: now + TTL_MS })
-  return pois
+  const existing = inFlight.get(key)
+  if (existing) {
+    return existing
+  }
+  const pending = input.provider
+    .nearby({
+      center: input.center,
+      category: input.category,
+      limit: 5,
+    })
+    .then((pois) => {
+      // 成功才缓存；失败时 provider 已抛错，不会执行到这里
+      if (!store.has(key) && store.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = store.keys().next().value
+        if (oldestKey !== undefined) store.delete(oldestKey)
+      }
+      store.set(key, { pois, expiresAt: now + TTL_MS })
+      return pois
+    })
+  inFlight.set(key, pending)
+  const forget = () => {
+    if (inFlight.get(key) === pending) inFlight.delete(key)
+  }
+  pending.then(forget, forget)
+  return pending
 }
 
 /**
@@ -81,6 +105,7 @@ export function invalidateBuildingPois(buildingId: string): void {
 /** 清空全部 POI 缓存（仅供测试） */
 export function clearPoiCache(): void {
   store.clear()
+  inFlight.clear()
 }
 
 /** 构建缓存 key，坐标四舍五入到小数点后 5 位 */

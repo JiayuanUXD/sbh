@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_POOL_MAX,
   IDLE_IN_TRANSACTION_TIMEOUT_MS,
+  QUERY_TIMEOUT_BUFFER_MS,
   buildPgSessionOptions,
   resolvePoolMax,
+  resolveQueryTimeoutMs,
   resolveStatementTimeoutMs,
 } from '@/lib/runtime/db-pool-options'
 
@@ -39,6 +41,24 @@ describe('连接池参数（2026-10-13 池满故障止损）', () => {
     expect(() => resolveStatementTimeoutMs({ DB_STATEMENT_TIMEOUT_MS: '500' })).toThrow(/1000/)
     expect(() => resolveStatementTimeoutMs({ DB_STATEMENT_TIMEOUT_MS: '30s' })).toThrow(
       /DB_STATEMENT_TIMEOUT_MS/,
+    )
+  })
+
+  it('客户端 query_timeout 随 Web 服务 DB_STATEMENT_TIMEOUT_MS 自动派生，迁移进程不启用', () => {
+    expect(resolveQueryTimeoutMs({})).toBeUndefined()
+    expect(resolveQueryTimeoutMs({ DB_STATEMENT_TIMEOUT_MS: '30000' })).toBe(
+      30_000 + QUERY_TIMEOUT_BUFFER_MS,
+    )
+    expect(resolveQueryTimeoutMs({ DB_QUERY_TIMEOUT_MS: '15000' })).toBe(15_000)
+    expect(
+      resolveQueryTimeoutMs({ DB_STATEMENT_TIMEOUT_MS: '30000', DB_QUERY_TIMEOUT_MS: '45000' }),
+    ).toBe(45_000)
+  })
+
+  it('DB_QUERY_TIMEOUT_MS 非法或低于 1s 直接报错', () => {
+    expect(() => resolveQueryTimeoutMs({ DB_QUERY_TIMEOUT_MS: '500' })).toThrow(/1000/)
+    expect(() => resolveQueryTimeoutMs({ DB_QUERY_TIMEOUT_MS: '35s' })).toThrow(
+      /DB_QUERY_TIMEOUT_MS/,
     )
   })
 })

@@ -24,6 +24,7 @@
  *   与前台 / 详情完全一致；超过 500 的极端场景会封顶，属后续优化点。
  */
 
+import { unstable_cache } from "next/cache";
 import type { PopulateType, Where } from "payload";
 import type {
   Building,
@@ -72,8 +73,16 @@ import { articleSearchClauses } from "@/domain/search/article-where";
 import { capTotalPages, isCapped } from "./page-cap";
 import { buildPagination } from "./stable-sort";
 import type { ListingPageSelection, ScanFacets } from "./listing-scan";
-import { PUBLIC_BUILDING_METADATA_SQL, buildBuildingPageQuery,
-  type BuildingMetadataRow, type BuildingPageSelection, type BuildingSqlResult } from "./building-query-sql";
+import {
+  PUBLIC_BUILDING_METADATA_SQL,
+  PUBLIC_BUILDING_SLUG_ORDER_SQL,
+  buildBuildingPageQuery,
+  type BuildingMetadataRow,
+  type BuildingPageSelection,
+  type BuildingSlugOrderRow,
+  type BuildingSqlResult,
+} from "./building-query-sql";
+import { BUILDINGS_CATEGORY_TAG, buildingsCityTag } from "./cache-tags";
 import type { BuildingSearchInput } from "./building-search";
 
 /**
@@ -1149,15 +1158,86 @@ export function createPayloadSupplyAdapter(): SupplyAdapter {
     return where;
   }
 
-  async function readBuildingMetadata(ctx: SearchContext): Promise<BuildingMetadataRow[]> {
+  const inFlightCityQueries = new Map<string, Promise<unknown>>();
+  const cachedSlugOrderByCity = new Map<string, () => Promise<number[]>>();
+
+  function coalesceCityQuery<T>(key: string, run: () => Promise<T>): Promise<T> {
+    const existing = inFlightCityQueries.get(key) as Promise<T> | undefined;
+    if (existing) return existing;
+    const pending = run();
+    inFlightCityQueries.set(key, pending);
+    const forget = () => {
+      if (inFlightCityQueries.get(key) === pending) inFlightCityQueries.delete(key);
+    };
+    pending.then(forget, forget);
+    return pending;
+  }
+
+  function isMissingNextCacheError(error: unknown): boolean {
+    return error instanceof Error && error.message.includes("incrementalCache missing");
+  }
+
+  async function loadBuildingSlugOrder(city: string): Promise<number[]> {
     const payload = await getPayload();
-    const result = await payload.db.pool.query<BuildingMetadataRow>(PUBLIC_BUILDING_METADATA_SQL, [ctx.city]);
+    const result = await payload.db.pool.query<BuildingSlugOrderRow>(
+      PUBLIC_BUILDING_SLUG_ORDER_SQL,
+      [city],
+    );
     if (result.rows.length > 250_000) throw new Error("公开楼盘目录超过安全枚举上限");
-    return result.rows.filter(row => {
-      if (!Number.isSafeInteger(row.id) || typeof row.slug !== "string" || typeof row.name !== "string") {
+    for (const row of result.rows) {
+      if (!Number.isSafeInteger(row.id) || typeof row.slug !== "string") {
         throw new Error("无效的公开楼盘摘要");
       }
-      return mapBuildingCity({ city: row.city })?.citySlug === ctx.city;
+    }
+    return [...result.rows]
+      .sort((a, b) => a.slug.localeCompare(b.slug))
+      .map(row => row.id);
+  }
+
+  /**
+   * 按城市读取 `slug.localeCompare` 次序的楼盘 ID 数组。
+   *
+   * 楼盘列表的筛选/排序/页码千变万化，爬虫带随机参数可轻松穿透外层分页缓存；
+   * 但全城 `slug` 次序只依赖 `city`，走 `unstable_cache`（挂本城楼盘失效 tag，300s）
+   * + `coalesceCityQuery` 并发合并后，冷筛选不再并发拉全城，杜绝公网 PG `ClientWrite` 占满连接池。
+   * 在非 Next 请求上下文（单测 / 脚本，无 incrementalCache）自动回退直连并保留并发合并。
+   */
+  async function readBuildingSlugOrder(ctx: SearchContext): Promise<number[]> {
+    const city = ctx.city;
+    return coalesceCityQuery(`slug-order:${city}`, async () => {
+      let cachedFn = cachedSlugOrderByCity.get(city);
+      if (!cachedFn) {
+        cachedFn = unstable_cache(
+          async () => loadBuildingSlugOrder(city),
+          ["public-building-slug-order", city],
+          {
+            tags: [BUILDINGS_CATEGORY_TAG, buildingsCityTag(city)],
+            revalidate: 300,
+          },
+        );
+        cachedSlugOrderByCity.set(city, cachedFn);
+      }
+      try {
+        const cached = await cachedFn();
+        if (Array.isArray(cached)) return cached;
+      } catch (error) {
+        if (!isMissingNextCacheError(error)) throw error;
+      }
+      return loadBuildingSlugOrder(city);
+    });
+  }
+
+  async function readBuildingMetadata(ctx: SearchContext): Promise<BuildingMetadataRow[]> {
+    return coalesceCityQuery(`metadata:${ctx.city}`, async () => {
+      const payload = await getPayload();
+      const result = await payload.db.pool.query<BuildingMetadataRow>(PUBLIC_BUILDING_METADATA_SQL, [ctx.city]);
+      if (result.rows.length > 250_000) throw new Error("公开楼盘目录超过安全枚举上限");
+      return result.rows.filter(row => {
+        if (!Number.isSafeInteger(row.id) || typeof row.slug !== "string" || typeof row.name !== "string") {
+          throw new Error("无效的公开楼盘摘要");
+        }
+        return mapBuildingCity({ city: row.city })?.citySlug === ctx.city;
+      });
     });
   }
 
@@ -1181,8 +1261,7 @@ export function createPayloadSupplyAdapter(): SupplyAdapter {
 
   return {
     async findBuildingPageSelection(input, ctx) {
-      const identities = await readBuildingMetadata(ctx);
-      const ordered = [...identities].sort((a, b) => a.slug.localeCompare(b.slug)).map(row => row.id);
+      const ordered = await readBuildingSlugOrder(ctx);
       const query = buildBuildingPageQuery(input, ctx, ordered);
       const payload = await getPayload();
       const result = await payload.db.pool.query<{ result: BuildingSqlResult }>(query.text, query.values);

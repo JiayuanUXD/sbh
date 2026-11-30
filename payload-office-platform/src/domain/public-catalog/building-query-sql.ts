@@ -11,10 +11,34 @@ export type BuildingMetadataRow = {
   area_slug: string | null; district_slug?: string | null; cover_id: number | null;
   recommended_order?: number | null;
 };
+export type BuildingSlugOrderRow = {
+  id: number; slug: string;
+};
 export type BuildingSqlResult = Omit<BuildingFilteredResult, 'docs' | 'groups' | 'page' | 'totalPages' | 'capped'> & {
   supply: readonly Readonly<{ id: number; count: number; area: number | null }>[];
 };
 export type BuildingPageSelection = BuildingSqlResult & { page: number; totalPages: number; capped: boolean };
+
+/**
+ * 仅用于为 `buildBuildingPageQuery` 生成 `tie.slug_order` 的极简身份查询。
+ *
+ * 2026-11-30 生产事故根因：楼盘列表页此前每次冷筛选都跑 `PUBLIC_BUILDING_METADATA_SQL`
+ * 拉回全城 4265 行（含重复 city JSONB / name / ba / media，单次约 1 MB），爬虫用随机筛选
+ * 参数穿透外层分页缓存后并发把公网 PG 链路打爆，连接池全部卡死在 ClientWrite。
+ * 这里只选 `(id, slug)` 并去掉无用 LEFT JOIN，单次体积降至 ~180 KB，同时在上层按城市缓存。
+ */
+export const PUBLIC_BUILDING_SLUG_ORDER_SQL = `
+SELECT b.id, b.slug
+FROM buildings b
+JOIN locations city ON city.id = b.city_id
+JOIN locations dist ON dist.id = b.district_id
+WHERE b.status = 'published' AND b.operational_status = 'active'
+  AND b.deleted_at IS NULL AND city.status = 'active'
+  AND city.type = 'city'
+  AND dist.status = 'active' AND city.slug = $1
+ORDER BY b.id ASC
+LIMIT 250001
+`;
 
 /** 与公开楼盘查询相同的资格，只读取计数、排序和分面所需的紧凑字段。 */
 export const PUBLIC_BUILDING_METADATA_SQL = `

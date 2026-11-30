@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { buildBuildingPageQuery } from '@/domain/public-catalog/building-query-sql'
+import {
+  PUBLIC_BUILDING_SLUG_ORDER_SQL,
+  buildBuildingPageQuery,
+} from '@/domain/public-catalog/building-query-sql'
 import { createSearchContext } from '@/domain/public-catalog/types'
 
 describe('楼盘数据库筛选分页', () => {
@@ -16,5 +19,13 @@ describe('楼盘数据库筛选分页', () => {
     expect(query.text).toContain('rep.supply_paused = true')
     expect(query.text).toContain('LIMIT')
     expect(query.text).toContain('OFFSET')
+  })
+
+  it('楼盘 slug 次序查询只拉取 (id, slug)，不携带 city JSONB 与多余 LEFT JOIN', () => {
+    expect(PUBLIC_BUILDING_SLUG_ORDER_SQL).toContain('SELECT b.id, b.slug')
+    expect(PUBLIC_BUILDING_SLUG_ORDER_SQL).toContain("city.type = 'city'")
+    expect(PUBLIC_BUILDING_SLUG_ORDER_SQL).not.toContain('jsonb_build_object')
+    expect(PUBLIC_BUILDING_SLUG_ORDER_SQL).not.toContain('LEFT JOIN media')
+    expect(PUBLIC_BUILDING_SLUG_ORDER_SQL).not.toContain('LEFT JOIN locations ba')
   })
 })
