@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import {
   buildSnapshot,
+  filterByEffectiveIds,
   listingsInCity,
   normalizePrice,
+  parseEffectiveSupplyExport,
   parseLandingPriceSummary,
   parseListPageCounts,
   percentileCont,
@@ -127,5 +129,26 @@ describe('reconcile：与前台逐项比对', () => {
     expect(
       reconcile(snapshot, { total: 100, districts: {} }, new Map([['huangpu', { median: 4.01, p25: 3, p75: 5, sampleCount: 55 }]])).ok,
     ).toBe(false)
+  })
+})
+
+describe('filterByEffectiveIds / parseEffectiveSupplyExport：与有效供给接口求交', () => {
+  it('剔除匿名 REST 多余房源（如商户服务城市不匹配），并标出 REST 漏拉 ID', () => {
+    const parsed = parseEffectiveSupplyExport({
+      asOf: '2026-12-15T10:00:00.000Z',
+      total: 3,
+      listingIds: [1, 2, 4],
+    })
+    expect(parsed).toEqual({ asOf: '2026-12-15T10:00:00.000Z', total: 3, listingIds: [1, 2, 4] })
+
+    const res = filterByEffectiveIds([{ id: 1 }, { id: 2 }, { id: 66409 }, { id: 66422 }], parsed.listingIds)
+    expect(res.matched.map((x) => x.id)).toEqual([1, 2])
+    expect(res.excludedIds).toEqual([66409, 66422])
+    expect(res.missingFromRestIds).toEqual([4])
+  })
+
+  it('非法有效供给响应体直接拒绝', () => {
+    expect(() => parseEffectiveSupplyExport({ asOf: 'bad', listingIds: [1] })).toThrow('asOf')
+    expect(() => parseEffectiveSupplyExport({ asOf: '2026-12-15T10:00:00.000Z', listingIds: [-1] })).toThrow('listingIds')
   })
 })

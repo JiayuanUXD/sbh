@@ -25,7 +25,9 @@ import {
   LISTING_SUPPLY_FILTER,
   LOCATION_FIELDS,
   buildSnapshot,
+  filterByEffectiveIds,
   listingsInCity,
+  parseEffectiveSupplyExport,
   parseLandingPriceSummary,
   parseListPageCounts,
   reconcile,
@@ -101,6 +103,14 @@ async function main() {
   let buildings: RawBuilding[]
   let listings: RawListing[]
   let asOf: string
+  let effectiveSupplyApi: Readonly<{
+    used: boolean
+    asOf?: string
+    total?: number
+    excludedIds?: readonly number[]
+    missingFromRestIds?: readonly number[]
+  }> = { used: false }
+
   if (flag('reuse') && ['locations.json', 'buildings.json', 'listings.json'].every((n) => fs.existsSync(file(n)))) {
     locations = readJson(file('locations.json'))
     buildings = readJson(file('buildings.json'))
@@ -115,6 +125,32 @@ async function main() {
     const cityLoc = locations.find((l) => l.type === 'city' && l.slug === city)
     if (!cityLoc) throw new Error(`locations 里没有 slug=${city} 的城市`)
     listings = listingsInCity(allListings, new Map(buildings.map((b) => [b.id, b])), cityLoc.id)
+
+    // 优先向同口径有效供给只读接口对齐（排除商户服务城市不匹配 / 举报暂停等匿名 REST 表达不了的房源）
+    const effectiveRes = await fetchWithRetry(
+      `${baseUrl}/api/public/effective-supply?city=${encodeURIComponent(city)}&businessType=lease`,
+    )
+    if (effectiveRes.status === 200) {
+      const effective = parseEffectiveSupplyExport(await effectiveRes.json())
+      const filtered = filterByEffectiveIds(listings, effective.listingIds)
+      listings = filtered.matched
+      asOf = effective.asOf
+      effectiveSupplyApi = {
+        used: true,
+        asOf: effective.asOf,
+        total: effective.total,
+        excludedIds: filtered.excludedIds,
+        missingFromRestIds: filtered.missingFromRestIds,
+      }
+      log(
+        `有效供给接口命中（${effective.total} 条）：剔除匿名 REST 多余房源 ${filtered.excludedIds.length} 条`
+          + (filtered.excludedIds.length > 0 ? `（ids: ${filtered.excludedIds.slice(0, 20).join(', ')}）` : '')
+          + (filtered.missingFromRestIds.length > 0 ? `；REST 漏拉 ${filtered.missingFromRestIds.length} 条` : ''),
+      )
+    } else {
+      log(`有效供给接口返回 ${effectiveRes.status}（尚未部署或不可用），回退至匿名 REST + 前台页面对账模式`)
+    }
+
     fs.writeFileSync(file('locations.json'), JSON.stringify(locations))
     fs.writeFileSync(file('buildings.json'), JSON.stringify(buildings))
     fs.writeFileSync(file('listings.json'), JSON.stringify(listings))
@@ -146,7 +182,10 @@ async function main() {
   }
 
   const result = reconcile(snapshot, listPage, landings)
-  fs.writeFileSync(file('reconcile.json'), JSON.stringify({ asOf, ok: result.ok, rows: result.rows, coverageProblems: result.coverageProblems, skipped }, null, 2))
+  fs.writeFileSync(
+    file('reconcile.json'),
+    JSON.stringify({ asOf, ok: result.ok, effectiveSupplyApi, rows: result.rows, coverageProblems: result.coverageProblems, skipped }, null, 2),
+  )
   const bad = result.rows.filter((r) => !r.ok)
   log(`对账：${result.rows.length} 项，不一致 ${bad.length} 项；落地页抽查 ${landings.size} 个${skipped.length ? `，跳过 ${skipped.join('、')}` : ''}`)
   for (const r of bad) log(`  ✗ ${r.scope} ${r.field}：前台 ${String(r.frontend)}，我们 ${String(r.ours)}`)

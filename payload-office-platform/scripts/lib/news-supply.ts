@@ -163,6 +163,47 @@ export function listingsInCity(
   })
 }
 
+export type EffectiveSupplyExportSummary = Readonly<{
+  asOf: string
+  total: number
+  listingIds: readonly number[]
+}>
+
+/** 校验 `/api/public/effective-supply` 返回体；结构异常时抛错（fail-closed）。 */
+export function parseEffectiveSupplyExport(raw: unknown): EffectiveSupplyExportSummary {
+  if (typeof raw !== 'object' || raw === null) throw new Error('effective-supply 返回不是 JSON 对象')
+  const r = raw as { asOf?: unknown; total?: unknown; listingIds?: unknown }
+  if (typeof r.asOf !== 'string' || Number.isNaN(Date.parse(r.asOf))) throw new Error('effective-supply 缺少合法 asOf')
+  if (!Array.isArray(r.listingIds) || r.listingIds.some((id) => typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0)) {
+    throw new Error('effective-supply.listingIds 必须是正整数数组')
+  }
+  const total = typeof r.total === 'number' && Number.isSafeInteger(r.total) ? r.total : r.listingIds.length
+  return { asOf: r.asOf, total, listingIds: r.listingIds }
+}
+
+/**
+ * 将匿名 REST 拉到的房源与 `/api/public/effective-supply` 的权威有效 ID 集求交：
+ * - `matched`：与前台有效供给 100% 一致的房源子集
+ * - `excludedIds`：匿名 REST 读得到但被前台精筛排除的房源 ID（如商户服务城市不覆盖或被举报暂停）
+ * - `missingFromRestIds`：权威有效供给里有、但本次 REST 分页未拉到的 ID（如取数窗口内新上架）
+ */
+export function filterByEffectiveIds(
+  listings: readonly RawListing[],
+  effectiveIds: readonly number[],
+): { matched: RawListing[]; excludedIds: number[]; missingFromRestIds: number[] } {
+  const effectiveSet = new Set(effectiveIds)
+  const seenRestIds = new Set<number>()
+  const matched: RawListing[] = []
+  const excludedIds: number[] = []
+  for (const l of listings) {
+    seenRestIds.add(l.id)
+    if (effectiveSet.has(l.id)) matched.push(l)
+    else excludedIds.push(l.id)
+  }
+  const missingFromRestIds = effectiveIds.filter((id) => !seenRestIds.has(id))
+  return { matched, excludedIds, missingFromRestIds }
+}
+
 function statsOf(slug: string, name: string, rows: readonly { buildingId: number; price: { amount: number; unit: string } | null }[]): AreaStat {
   const prices = rows
     .map((r) => r.price)
