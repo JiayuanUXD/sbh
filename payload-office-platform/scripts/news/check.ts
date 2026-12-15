@@ -1,9 +1,9 @@
 /**
- * 资讯发布前检查一篇（OPT-124）：内容规则、封面、数字核对、关联与站内链接。只读。
+ * 资讯发布前检查一篇（OPT-124 + 日更事实/编辑闸门）：内容规则、封面、数字核对、事实核对、关联与站内链接。只读。
  *
- *   pnpm news:check --slug=<slug> --numbers=<numbers.json> [--max-age-hours=36] [--strict] [--base-url=https://shangban.cc] [--offline]
+ *   pnpm news:check --slug=<slug> --numbers=<numbers.json> [--max-age-hours=36] [--max-length=1800] [--require-facts] [--strict] [--base-url=https://shangban.cc] [--offline]
  *
- * 有任何问题退出码 1，并逐条列出（数字问题带出处与上下文）。规则说明见 scripts/lib/news-check.ts 与 news-numbers.ts。
+ * 有任何问题退出码 1，并逐条列出（数字问题带出处与上下文）。规则说明见 scripts/lib/news-check.ts、news-facts.ts 与 news-numbers.ts。
  * --offline：跳过线上核对（关联是否存在、站内链接是否 200），只在没网时用；发布脚本不会跳过。
  */
 import path from 'node:path'
@@ -27,14 +27,22 @@ async function main() {
   if (!slug || !numbersFile) throw new Error('用法：pnpm news:check --slug=<slug> --numbers=<numbers.json>')
   const [article] = selectArticles(loadArticleFiles(CONTENT_DIR), slug)
   const baseUrl = (arg('base-url') ?? 'https://shangban.cc').replace(/\/+$/, '')
+  const citySlug = arg('city') ?? 'shanghai'
+  const maxLengthRaw = arg('max-length')
+  const maxLength = maxLengthRaw === undefined ? 1800 : Number(maxLengthRaw)
+  if (!Number.isFinite(maxLength) || maxLength < 0) throw new Error(`--max-length 必须是非负数字，得到 ${String(maxLengthRaw)}`)
+
   const report = await runArticleChecks({
     article,
     contentDir: CONTENT_DIR,
     numbersFile,
     maxAgeHours: Number(arg('max-age-hours') ?? 36),
+    maxLength,
+    requireFacts: flag('require-facts'),
     strict: flag('strict'),
+    citySlug,
     now: new Date(),
-    remote: flag('offline') ? null : { baseUrl, fetchImpl: fetch, citySlug: arg('city') ?? 'shanghai' },
+    remote: flag('offline') ? null : { baseUrl, fetchImpl: fetch, citySlug },
   })
   // biome-ignore lint/suspicious/noConsole: CLI script
   const log = (...args: unknown[]) => console.log('[news:check]', ...args)
