@@ -19,6 +19,7 @@ import { resolveTrustedClientIp } from '../api/trusted-client-ip'
 export type GuardInput = Readonly<{
   method: string
   pathname: string
+  search?: string
   headers: Readonly<{
     userAgent: string | null
     xForwardedFor: string | null
@@ -109,6 +110,7 @@ export async function evaluateGuard(input: GuardInput, deps: GuardDeps): Promise
     cls = classifyPath({
       method: input.method,
       pathname: input.pathname,
+      search: input.search,
       isPrefetch: input.headers.isPrefetch,
     })
     if (cls === 'exempt') return ALLOW

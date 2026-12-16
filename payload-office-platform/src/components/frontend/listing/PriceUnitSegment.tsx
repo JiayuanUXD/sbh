@@ -115,6 +115,7 @@ export default function PriceUnitSegment(props: Readonly<{
               key={unit.value}
               href={buildPriceUnitHref(basePath, currentParams, unit.value)}
               className="ls-unitseg__item"
+              rel="nofollow"
             >
               {unit.label}
               {/* 非当前单位已被上方过滤为 count > 0，这里不需要再判空 */}

@@ -50,6 +50,7 @@ describe('readBotGuardConfig', () => {
 describe('常量', () => {
   it('限额与计划一致', () => {
     expect(CLASS_LIMITS.page).toEqual({ burst: 30, perMinute: 30, perHour: 600 })
+    expect(CLASS_LIMITS['page-filter']).toEqual({ burst: 15, perMinute: 20, perHour: 120 })
     expect(CLASS_LIMITS.sitemap).toEqual({ burst: 5, perMinute: 5, perHour: 12 })
     expect(CLASS_LIMITS.media).toEqual({ burst: 100, perMinute: 300, perHour: 3000 })
     expect(CLASS_LIMITS['page-prefetch']).toEqual({ burst: 200, perMinute: 300, perHour: 3000 })
@@ -57,7 +58,7 @@ describe('常量', () => {
     expect(LIMITER_MAX_KEYS).toBe(50_000)
     expect(UNRESOLVED_ENGINE_LIMIT_FACTOR).toBe(10)
   })
-  it('ENFORCED_CLASSES 含 page-prefetch，不含 mini-read', () => {
-    expect([...ENFORCED_CLASSES].sort()).toEqual(['media', 'page', 'page-prefetch', 'sitemap'])
+  it('ENFORCED_CLASSES 含 page-filter 与 page-prefetch，不含 mini-read', () => {
+    expect([...ENFORCED_CLASSES].sort()).toEqual(['media', 'page', 'page-filter', 'page-prefetch', 'sitemap'])
   })
 })

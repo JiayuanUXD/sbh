@@ -1,9 +1,21 @@
+import { COMMERCIAL_BOT_USER_AGENTS } from './crawl-trap'
+
 /**
- * 脚本 UA 规则（纯函数）。UA 可伪造，这条只挡偷懒的脚本，价值是几乎零误伤。
- * 不拦微信 / 微博分享卡片抓取与 Lighthouse（它们有各自 UA，不在名单内）。
- * 名单是常量，增减不需要改逻辑。
+ * 脚本与非搜索引擎商业 / AI 爬虫 UA 规则（纯函数）。
+ * 不拦正规搜索引擎、微信 / 微博分享卡片抓取与 Lighthouse（它们不在名单内）。
+ * 商业爬虫名单与 `src/app/robots.ts` 共用 `crawl-trap.ts` 单一事实源。
  */
 export type UaVerdict = Readonly<{ deny: boolean; rule: string | null; family: string }>
+
+function escapeRegex(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+const COMMERCIAL_BOT_RULES: ReadonlyArray<Readonly<{ name: string; pattern: RegExp }>> =
+  COMMERCIAL_BOT_USER_AGENTS.map((agent) => ({
+    name: agent.toLowerCase(),
+    pattern: new RegExp(escapeRegex(agent), 'i'),
+  }))
 
 export const DENY_UA_RULES: ReadonlyArray<Readonly<{ name: string; pattern: RegExp }>> = [
   { name: 'python-requests', pattern: /python-requests/i },
@@ -21,6 +33,7 @@ export const DENY_UA_RULES: ReadonlyArray<Readonly<{ name: string; pattern: RegE
   { name: 'axios', pattern: /axios/i },
   { name: 'headlesschrome', pattern: /headlesschrome/i },
   { name: 'phantomjs', pattern: /phantomjs/i },
+  ...COMMERCIAL_BOT_RULES,
 ]
 
 const FAMILY_MAX_LENGTH = 24

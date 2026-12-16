@@ -59,7 +59,7 @@ export default function ExcludedUnitsBar(props: Readonly<{
         {visible.map((unit, index) => (
           <React.Fragment key={unit.value}>
             {index > 0 ? '、' : ''}
-            <Link href={buildPriceUnitHref(basePath, currentParams, unit.value)} className="ls-excludedbar__link">
+            <Link href={buildPriceUnitHref(basePath, currentParams, unit.value)} className="ls-excludedbar__link" rel="nofollow">
               <span className="ls-excludedbar__count">{unit.count}</span> {countNoun}按 {unit.label} 报价
             </Link>
           </React.Fragment>

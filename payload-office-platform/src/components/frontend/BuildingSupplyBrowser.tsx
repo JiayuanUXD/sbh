@@ -440,6 +440,7 @@ export default function BuildingSupplyBrowser({
               aria-current={isActive ? 'true' : undefined}
               className="building-supply-browser__tab"
               data-active={isActive || undefined}
+              rel="nofollow"
               prefetch={false}
               scroll={false}
             >
@@ -482,6 +483,7 @@ export default function BuildingSupplyBrowser({
                   className="building-supply-browser__filter"
                   data-active={isActive || undefined}
                   aria-current={isActive ? 'true' : undefined}
+                  rel="nofollow"
                   prefetch={false}
                   scroll={false}
                 >
@@ -513,6 +515,7 @@ export default function BuildingSupplyBrowser({
                     className="building-supply-browser__filter"
                     data-active={isActive || undefined}
                     aria-current={isActive ? 'true' : undefined}
+                    rel="nofollow"
                     prefetch={false}
                     scroll={false}
                   >
@@ -533,6 +536,7 @@ export default function BuildingSupplyBrowser({
               className="building-supply-browser__filter"
               data-active={immediateActive || undefined}
               aria-current={immediateActive ? 'true' : undefined}
+              rel="nofollow"
               prefetch={false}
               scroll={false}
             >
@@ -553,6 +557,7 @@ export default function BuildingSupplyBrowser({
                   href={hrefWithParam('sort', option.value === 'recommended' ? null : option.value)}
                   className={isActive ? 'ls-toolbar__sort ls-toolbar__sort--active' : 'ls-toolbar__sort'}
                   aria-current={isActive ? 'true' : undefined}
+                  rel="nofollow"
                   prefetch={false}
                   scroll={false}
                 >

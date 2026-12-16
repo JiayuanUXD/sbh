@@ -19,9 +19,12 @@ export type BotGuardConfig = Readonly<{
 const PAGE_LIMITS: ClassLimits = { burst: 30, perMinute: 30, perHour: 600 }
 
 export const CLASS_LIMITS: Readonly<
-  Record<'page' | 'page-prefetch' | 'sitemap' | 'media' | 'mini-read', ClassLimits>
+  Record<'page' | 'page-filter' | 'page-prefetch' | 'sitemap' | 'media' | 'mini-read', ClassLimits>
 > = {
   page: PAGE_LIMITS,
+  // 筛选组合 URL（如楼盘页 ?areaMin=...&availableBefore=...）单 IP 严控：
+  // 真实用户一小时内极少切换超百次筛选，伪装浏览器采集器会被快速按住且不影响普通 page 浏览。
+  'page-filter': { burst: 15, perMinute: 20, perHour: 120 },
   // 预取头可伪造，故不豁免而是单独给一档较宽的额度。
   // 额度依据：每次页面访问会触发约 12 个 Next RSC 预取请求（页头/页脚链接），
   // 真人连续快速翻页也会很快用完；Task 7 验证中旧值 60/120/1200 被真人耗尽。
@@ -35,6 +38,7 @@ export const CLASS_LIMITS: Readonly<
 /** 真正会返回 403/429 的类别；mini-read 一期不在内。 */
 export const ENFORCED_CLASSES: ReadonlySet<GuardClass> = new Set<GuardClass>([
   'page',
+  'page-filter',
   'page-prefetch',
   'sitemap',
   'media',

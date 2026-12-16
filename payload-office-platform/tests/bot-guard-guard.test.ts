@@ -9,10 +9,13 @@ import type { SearchEngineVerdict } from '../src/lib/bot-guard/search-engine'
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh) AppleWebKit/605 Safari/605'
 const BAIDU_UA = 'Mozilla/5.0 (compatible; Baiduspider/2.0; +http://www.baidu.com/search/spider.html)'
 
-function input(over: Partial<GuardInput['headers']> & { pathname?: string; method?: string } = {}): GuardInput {
+function input(
+  over: Partial<GuardInput['headers']> & { pathname?: string; search?: string; method?: string } = {},
+): GuardInput {
   return {
     method: over.method ?? 'GET',
     pathname: over.pathname ?? '/shanghai/listings',
+    search: over.search,
     headers: {
       userAgent: over.userAgent === undefined ? BROWSER_UA : over.userAgent,
       xForwardedFor: over.xForwardedFor === undefined ? '198.51.100.9' : over.xForwardedFor,
@@ -95,6 +98,26 @@ describe('evaluateGuard 模式', () => {
     expect(m.events.at(-1)).toMatchObject({ cls: 'page-prefetch', kind: 'limited' })
     // 不占用 page 桶
     expect(await evaluateGuard(input(), m.deps)).toEqual({ action: 'allow' })
+  })
+
+  it('page-filter 对带筛选参数的高频抓取在更紧阈值下返回 429，不占用普通 page 桶', async () => {
+    const m = make()
+    const lim = CLASS_LIMITS['page-filter']
+    let last
+    for (let i = 0; i < lim.burst + 1; i++) {
+      last = await evaluateGuard(
+        input({
+          pathname: '/shanghai/buildings/foo-123',
+          search: '?areaMin=100&availableBefore=2026-12-04&sort=area-asc',
+        }),
+        m.deps,
+      )
+    }
+    expect(last).toMatchObject({ action: 'limit', status: 429 })
+    expect(m.events.at(-1)).toMatchObject({ cls: 'page-filter', kind: 'limited' })
+    expect(await evaluateGuard(input({ pathname: '/shanghai/buildings/foo-123' }), m.deps)).toEqual({
+      action: 'allow',
+    })
   })
 })
 

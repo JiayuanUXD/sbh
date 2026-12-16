@@ -148,6 +148,7 @@ export default function ResultToolbar(props: Readonly<{
                 href={buildSortHref(basePath, currentParams, sort.value, canonicalDefaultSort)}
                 aria-current={isActive ? 'true' : undefined}
                 className={isActive ? 'ls-toolbar__sort ls-toolbar__sort--active' : 'ls-toolbar__sort'}
+                rel="nofollow"
               >
                 {sort.label}
               </NavLink>
@@ -163,6 +164,7 @@ export default function ResultToolbar(props: Readonly<{
                 title="卡片网格"
                 aria-label="卡片网格"
                 aria-current={view === 'grid' ? 'true' : undefined}
+                rel="nofollow"
                 className={
                   view === 'grid' ? 'ls-toolbar__viewbtn ls-toolbar__viewbtn--active' : 'ls-toolbar__viewbtn'
                 }
@@ -179,6 +181,7 @@ export default function ResultToolbar(props: Readonly<{
                 title="横向列表"
                 aria-label="横向列表"
                 aria-current={view === 'row' ? 'true' : undefined}
+                rel="nofollow"
                 className={
                   view === 'row' ? 'ls-toolbar__viewbtn ls-toolbar__viewbtn--active' : 'ls-toolbar__viewbtn'
                 }
