@@ -75,6 +75,7 @@ export async function runBotGuard(request: NextRequest): Promise<NextResponse | 
       {
         method: request.method,
         pathname: request.nextUrl.pathname,
+        search: request.nextUrl.search,
         headers: {
           userAgent: headers.get('user-agent'),
           xForwardedFor: headers.get('x-forwarded-for'),

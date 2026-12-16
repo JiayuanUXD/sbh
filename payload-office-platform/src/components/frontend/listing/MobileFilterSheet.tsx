@@ -225,7 +225,7 @@ export default function MobileFilterSheet(props: Readonly<{
           <div className="ls-msheet__head-row">
             <span className="ls-msheet__picked">{pickCount > 0 ? `已选 ${pickCount} 项` : ''}</span>
             <h2 id={titleId} className="ls-msheet__title">筛选</h2>
-            <NavLink href={resetHref} className="ls-msheet__reset">重置</NavLink>
+            <NavLink href={resetHref} className="ls-msheet__reset" rel="nofollow">重置</NavLink>
           </div>
         </div>
 
@@ -269,7 +269,7 @@ export default function MobileFilterSheet(props: Readonly<{
         </div>
 
         <div className="ls-msheet__footer">
-          <NavLink href={resetHref} className="ls-msheet__footer-reset">重置</NavLink>
+          <NavLink href={resetHref} className="ls-msheet__footer-reset" rel="nofollow">重置</NavLink>
           <button type="button" className="ls-msheet__footer-apply" onClick={onClose}>
             查看 <span className="ls-msheet__footer-count">{totalDocs}</span> {countNoun}
           </button>

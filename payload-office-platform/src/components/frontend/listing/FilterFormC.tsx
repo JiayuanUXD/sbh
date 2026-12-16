@@ -200,6 +200,8 @@ export default function FilterFormC(props: Readonly<{
                     row.clearsKeys,
                   )}
                   className={isActive ? 'ls-filterc__opt ls-filterc__opt--active' : 'ls-filterc__opt'}
+                  // 筛选组合 URL 只给用户交互，加 rel="nofollow" 防止搜索引擎掉进无限组合爬虫陷阱。
+                  rel="nofollow"
                   // 高基数：一行内每个候选值都各自渲染一个 Link，Next 默认的 hover/
                   // 进入视口自动预取会对每个候选值都打一次查询（OPT-026 定的规矩，
                   // FilterBar.tsx 曾是唯一实现，随该文件在 Task 13 删除时一并转移到
@@ -219,19 +221,19 @@ export default function FilterFormC(props: Readonly<{
       {hasPicks ? (
         <div className="ls-filterc__footer">
           {picks.map(({ row, option }) => (
-            <NavLink key={row.key} href={buildClearRowHref(basePath, currentParams, row.key, row.clearsKeys)} className="ls-filterc__chip">
+            <NavLink key={row.key} href={buildClearRowHref(basePath, currentParams, row.key, row.clearsKeys)} className="ls-filterc__chip" rel="nofollow">
               {row.label}：{option.label}
               <span className="ls-filterc__chip-x" aria-hidden="true"><XMarkIcon size={10} /></span>
             </NavLink>
           ))}
           {(extraPicks ?? []).map((pick) => (
-            <NavLink key={pick.key} href={pick.href} className="ls-filterc__chip">
+            <NavLink key={pick.key} href={pick.href} className="ls-filterc__chip" rel="nofollow">
               {pick.label}
               <span className="ls-filterc__chip-x" aria-hidden="true"><XMarkIcon size={10} /></span>
             </NavLink>
           ))}
           {/* href 由调用方给定：本组件收到的 rows 只是被渲染出来的那几行，不等于 URL 上真正生效的全部筛选维度。 */}
-          <NavLink href={clearAllHref} className="ls-filterc__clear-all">清除全部</NavLink>
+          <NavLink href={clearAllHref} className="ls-filterc__clear-all" rel="nofollow">清除全部</NavLink>
         </div>
       ) : null}
     </div>

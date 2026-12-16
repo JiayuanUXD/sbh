@@ -105,5 +105,13 @@ describe('runBotGuard：运行时单例', () => {
     const { runBotGuard: fresh } = await import('../src/lib/bot-guard/runtime')
     expect((await fresh(req('/buildings')))?.status).toBe(403)
     expect((await fresh(req('/api/media/file/a.jpg?prefix=media')))?.status).toBe(403)
+
+    const botReq = new NextRequest('https://shangban.cc/shanghai/buildings/foo?areaMin=100', {
+      headers: {
+        'user-agent': 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ShapBot/0.1.0',
+        'x-forwarded-for': '203.0.113.10',
+      },
+    })
+    expect((await fresh(botReq))?.status).toBe(403)
   })
 })

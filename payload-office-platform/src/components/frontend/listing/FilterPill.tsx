@@ -37,6 +37,7 @@ export default function FilterPill({ href, label, active, count }: Readonly<{
       href={href}
       aria-current={active ? 'true' : undefined}
       className={active ? 'ls-pill ls-pill--active' : 'ls-pill'}
+      rel="nofollow"
       prefetch={false}
     >
       <span>{label}</span>

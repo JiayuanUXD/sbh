@@ -40,6 +40,51 @@ describe('classifyPath', () => {
   it.each(cases)('%s %s -> %s', (method, pathname, expected, isPrefetch = false) => {
     expect(classifyPath({ method, pathname, isPrefetch })).toBe(expected)
   })
+
+  it('带筛选组合参数的页面归入 page-filter（独立严控桶），不含 _rsc 与纯 page 参数', () => {
+    expect(
+      classifyPath({
+        method: 'GET',
+        pathname: '/shanghai/buildings/foo-123',
+        search: '?areaMin=100&availableBefore=2026-12-04&sort=area-asc',
+        isPrefetch: false,
+      }),
+    ).toBe('page-filter')
+    expect(
+      classifyPath({
+        method: 'GET',
+        pathname: '/shanghai/listings',
+        search: '?district=jingan&priceMax=8',
+        isPrefetch: false,
+      }),
+    ).toBe('page-filter')
+    // 预取头优先走 page-prefetch
+    expect(
+      classifyPath({
+        method: 'GET',
+        pathname: '/shanghai/listings',
+        search: '?sort=newest',
+        isPrefetch: true,
+      }),
+    ).toBe('page-prefetch')
+    // Next SPA 正常导航的 _rsc 参数或纯分页仍在 page
+    expect(
+      classifyPath({
+        method: 'GET',
+        pathname: '/shanghai/buildings/foo-123',
+        search: '?_rsc=abc123',
+        isPrefetch: false,
+      }),
+    ).toBe('page')
+    expect(
+      classifyPath({
+        method: 'GET',
+        pathname: '/shanghai/listings',
+        search: '?page=2',
+        isPrefetch: false,
+      }),
+    ).toBe('page')
+  })
 })
 
 describe('readIsPrefetch', () => {
