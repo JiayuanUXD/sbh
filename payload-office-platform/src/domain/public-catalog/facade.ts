@@ -112,12 +112,16 @@ export type ListingSearchResult = Readonly<{
   filteredByRentUnit: boolean
 }>
 
-/** 首页数据：精选房源 + 热门区域 + 精选楼盘 + 商圈卡 + 最新资讯 */
+/** 首页数据：精选房源 + 热门区域 + 精选楼盘 + 商圈卡 + 在售楼盘/房源 + 最新资讯 */
 export type HomepageData = Readonly<{
   featuredListings: readonly ListingCardViewModel[]
   districts: readonly DistrictViewModel[]
   /** 精选楼盘（默认取 18 张，全站候选池按 24h 桶轮换） */
   featuredBuildings: readonly BuildingSummaryViewModel[]
+  /** 在售楼盘（默认取 18 张，仅含存在有效出售供给的楼盘，按 24h 桶轮换；leasableArea/listingCount 为在售口径） */
+  saleBuildings?: readonly BuildingSummaryViewModel[]
+  /** 在售房源（默认取 18 张，仅含有效出售房源，按 24h 桶轮换） */
+  saleListings?: readonly ListingCardViewModel[]
   /** 商圈卡：区域 + 代表楼盘封面（无代表封面的商圈不进入卡片区） */
   districtCards: readonly DistrictCardViewModel[]
   /** 最新资讯（默认取 5 条，按 publishedAt 倒序，不含 featuredArticle 那篇） */
@@ -1040,6 +1044,7 @@ export async function getHomepage(
     ? businessAreasQuery.then(areas => measure('building-overview', () =>
       adapter.findHomepageBuildingOverview!(ctx, areas.map(area => area.slug)))) : Promise.resolve(null)
 
+  const saleCtx: SearchContext = { ...ctx, businessType: 'sale' }
   const [
     listingCandidates,
     featuredListings,
@@ -1053,6 +1058,8 @@ export async function getHomepage(
     cityCenter,
     listingAggregate,
     buildingOverview,
+    saleBuildingCandidates,
+    saleListingCandidates,
   ] = await Promise.all([
     adapter.findHomepageListingCandidates
       ? measure('featured-listing-candidates', () => adapter.findHomepageListingCandidates!(ctx))
@@ -1079,6 +1086,12 @@ export async function getHomepage(
     cityCenterQuery,
     aggregateQuery,
     buildingOverviewQuery,
+    adapter.findHomepageSaleBuildingCandidates
+      ? measure('sale-building-candidates', () => adapter.findHomepageSaleBuildingCandidates!(saleCtx))
+      : Promise.resolve(null),
+    adapter.findHomepageSaleListingCandidates
+      ? measure('sale-listing-candidates', () => adapter.findHomepageSaleListingCandidates!(saleCtx))
+      : Promise.resolve(null),
   ])
 
   const pickedListingCandidates = listingCandidates
@@ -1302,10 +1315,75 @@ export async function getHomepage(
     if (card) nearbyListings.push({ ...card, distanceKm })
   }
 
+  // 在售楼盘与在售房源（位于「为什么选择我们」下方）：复用同一套 24h 桶内打散与分组上限，
+  // 仅对最终选中的 ≤18 条回捞文档，避免拉取全城；候选为空或旧测试适配器未实现时返回空数组。
+  const pickedSaleBuildingCandidates = saleBuildingCandidates && saleBuildingCandidates.length > 0
+    ? diversify(saleBuildingCandidates, {
+        take: featuredLimit,
+        pinned: pinnedSlots,
+        maxPerGroup: 2,
+        groupOf: (candidate) => candidate.groupKey,
+        seed,
+      })
+    : []
+  const pickedSaleListingCandidates = saleListingCandidates && saleListingCandidates.length > 0
+    ? rotateHomepageListings(saleListingCandidates, {
+        featuredLimit,
+        pinnedSlots,
+        seed,
+        groupOf: (candidate) => candidate.groupKey,
+      })
+    : []
+
+  const [hydratedSaleBuildings, hydratedSaleListings] = await Promise.all([
+    pickedSaleBuildingCandidates.length === 0
+      ? Promise.resolve([] as readonly Building[])
+      : adapter.findEffectiveBuildingsByIds
+        ? measure('sale-buildings', () => adapter.findEffectiveBuildingsByIds!(pickedSaleBuildingCandidates.map((c) => c.id), saleCtx))
+        : (async () => {
+            const wanted = new Set(pickedSaleBuildingCandidates.map((c) => c.id))
+            return (await measure('sale-buildings', () => adapter.findEffectiveBuildings(saleCtx))).filter((b) => wanted.has(b.id))
+          })(),
+    pickedSaleListingCandidates.length === 0
+      ? Promise.resolve([] as readonly Listing[])
+      : adapter.findEffectiveListingsByIds
+        ? measure('sale-listing-hydration', () => adapter.findEffectiveListingsByIds!(pickedSaleListingCandidates.map((c) => c.id), saleCtx))
+        : (async () => {
+            const wanted = new Set(pickedSaleListingCandidates.map((c) => c.id))
+            return (await measure('sale-listing-hydration', () => adapter.findEffectiveListings(EMPTY_LISTING_INPUT, saleCtx))).filter((l) => wanted.has(l.id))
+          })(),
+  ])
+
+  const saleBuildingById = new Map<number, BuildingSummaryViewModel>()
+  for (const raw of hydratedSaleBuildings) {
+    const vm = mapBuildingSummary(raw)
+    if (vm) saleBuildingById.set(vm.id, vm)
+  }
+  const saleBuildings: BuildingSummaryViewModel[] = []
+  for (const candidate of pickedSaleBuildingCandidates) {
+    const vm = saleBuildingById.get(candidate.id)
+    if (!vm) continue
+    saleBuildings.push({
+      ...vm,
+      listingCount: candidate.listingCount,
+      ...(candidate.saleArea > 0 ? { leasableArea: candidate.saleArea } : {}),
+    })
+  }
+
+  const saleListingById = new Map(hydratedSaleListings.map((doc) => [doc.id, doc] as const))
+  const saleListings: ListingCardViewModel[] = []
+  for (const candidate of pickedSaleListingCandidates) {
+    const raw = saleListingById.get(candidate.id)
+    const card = raw ? mapListingCard(raw) : null
+    if (card) saleListings.push(card)
+  }
+
   return {
     featuredListings: sorted,
     districts: districtVMs,
     featuredBuildings: featuredBuildingSlice,
+    saleBuildings,
+    saleListings,
     districtCards,
     latestArticles: latestArticlesExcludingFeatured,
     featuredArticle,

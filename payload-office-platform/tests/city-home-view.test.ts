@@ -47,10 +47,22 @@ const building: BuildingSummaryViewModel = {
   address: '上海市普陀区中山北路 3300 号',
 } as unknown as BuildingSummaryViewModel
 
+const saleBuilding: BuildingSummaryViewModel = {
+  citySlug: 'shanghai', cityName: '上海', id: 12, slug: 'baohua-plaza', name: '宝华大厦',
+  address: '上海市静安区延安中路 1228 号', leasableArea: 1250, listingCount: 3,
+} as unknown as BuildingSummaryViewModel
+
 const listing: ListingCardViewModel = {
   citySlug: 'shanghai', cityName: '上海', id: 21, slug: 'listing-21', title: '精装办公室',
   price: null, area: 200, floor: null, seats: null, businessType: 'lease', decorationStatus: null, listingType: 'traditional-office',
   availableFrom: null, isFeatured: false, building, coverImage: null, highlights: [], stableSortKey: 'listing-21',
+} as unknown as ListingCardViewModel
+
+const saleListing: ListingCardViewModel = {
+  citySlug: 'shanghai', cityName: '上海', id: 23, slug: 'sale-listing-23', title: '整层稀缺在售办公',
+  price: { amount: 26000, currency: 'CNY', businessType: 'sale', period: 'one-time', basis: 'sqm', displayUnit: 'rmb-sqm-total', text: '26,000 元/㎡' },
+  area: 500, floor: null, seats: null, businessType: 'sale', decorationStatus: null, listingType: 'full-floor',
+  availableFrom: null, isFeatured: false, building: saleBuilding, coverImage: null, highlights: [], stableSortKey: 'sale-listing-23',
 } as unknown as ListingCardViewModel
 
 const nearbyListing: NearbyListingViewModel = { ...listing, id: 22, slug: 'listing-22', distanceKm: 1.2 } as unknown as NearbyListingViewModel
@@ -70,6 +82,8 @@ function buildHomepage(
     featuredListings: [listing],
     districts,
     featuredBuildings: [building],
+    saleBuildings: [saleBuilding],
+    saleListings: [saleListing],
     districtCards,
     latestArticles: [article],
     featuredArticle: null,
@@ -107,14 +121,14 @@ describe('CityHomeView 编排层（OPT-035 Task 9）', () => {
     expect(prefixed).toContain('href="/shanghai/listings"')
   })
 
-  it('按设计顺序编排九个 section：Hero → 类型 → 商圈 → 楼盘 → 数据带 → 精选房源 → 选择我们 → 核心商圈 → 资讯', () => {
+  it('按设计顺序编排十一个 section：Hero → 类型 → 商圈 → 楼盘 → 数据带 → 精选房源 → 选择我们 → 在售楼盘 → 在售房源 → 核心商圈 → 资讯', () => {
     const city = buildCity(2.5)
     const homepage = buildHomepage()
     const html = renderToStaticMarkup(createElement(CityHomeView, { city, homepage, routeMode: 'prefixed', bandStats , siteSettings: SITE_SETTINGS_FALLBACK }))
     // 数据带用「收录楼盘」而不是「在租房源」定位：Hero 副标随时可能被产品换掉，
     // 一旦其中出现「在租房源」字样，indexOf 就会被拉到页面最前面（历史上的设计稿
     // 文案「7 座城市 · 在租房源实时同步 · …」正是如此）。
-    const labels = ['按类型浏览', '热门商圈', '热门楼盘', '收录楼盘', '精选房源', '为什么选择我们', '核心商圈房源', '资讯']
+    const labels = ['按类型浏览', '热门商圈', '热门楼盘', '收录楼盘', '精选房源', '为什么选择我们', '在售楼盘', '在售房源', '核心商圈房源', '资讯']
     const markers = labels.map((marker) => {
       const index = html.indexOf(marker)
       expect(index, marker).toBeGreaterThan(-1)
@@ -123,6 +137,38 @@ describe('CityHomeView 编排层（OPT-035 Task 9）', () => {
     for (let i = 1; i < markers.length; i += 1) {
       expect(markers[i], `${labels[i]} 应晚于前一个 section`).toBeGreaterThan(markers[i - 1])
     }
+  })
+
+  it('在售楼盘与在售房源链接、标签与价格随路由前缀与出售口径正确渲染，空态时整段不渲染', () => {
+    const city = buildCity(2.5)
+    const homepage = buildHomepage()
+    const prefixed = renderToStaticMarkup(createElement(CityHomeView, { city, homepage, routeMode: 'prefixed', bandStats, siteSettings: SITE_SETTINGS_FALLBACK }))
+    const legacy = renderToStaticMarkup(createElement(CityHomeView, { city, homepage, routeMode: 'legacy', bandStats, siteSettings: SITE_SETTINGS_FALLBACK }))
+
+    expect(prefixed).toContain('href="/shanghai/buildings?business=sale"')
+    expect(prefixed).toContain('href="/shanghai/sale"')
+    expect(prefixed).toContain('在售 1,250 ㎡')
+    expect(prefixed).toContain('26,000')
+    expect(prefixed).toContain('元/㎡')
+    // 所有首页模块右侧入口文案统一为「查看更多」
+    const sectionLinks = [...prefixed.matchAll(/class="hm-section-link"[^>]*>([^<]+)<\/a>/g)].map((m) => m[1].trim())
+    expect(sectionLinks).toHaveLength(7)
+    expect(sectionLinks.every((label) => label === '查看更多')).toBe(true)
+
+    expect(legacy).toContain('href="/buildings?business=sale"')
+    expect(legacy).toContain('href="/sale"')
+
+    const emptySale = renderToStaticMarkup(createElement(CityHomeView, {
+      city,
+      homepage: { ...homepage, saleBuildings: [], saleListings: [] },
+      routeMode: 'prefixed',
+      bandStats,
+      siteSettings: SITE_SETTINGS_FALLBACK,
+    }))
+    expect(emptySale).not.toContain('id="hm-sale-buildings-title"')
+    expect(emptySale).not.toContain('id="hm-sale-listings-title"')
+    expect(emptySale).toContain('为什么选择我们')
+    expect(emptySale).toContain('核心商圈房源')
   })
 
   /**
@@ -145,9 +191,10 @@ describe('CityHomeView 编排层（OPT-035 Task 9）', () => {
       bandStats: { listings: 999, buildings: 888, businessAreas: 777 },
       siteSettings: SITE_SETTINGS_FALLBACK,
     }))
-    expect(html).toContain('>12</span> 个商圈')
-    expect(html).toContain('更多楼盘 ›')
-    expect(html).toContain('更多房源 ›')
+    expect(html).not.toContain('查看全部房源')
+    expect(html).not.toContain('更多资讯')
+    expect(html).not.toContain('更多楼盘')
+    expect(html).not.toContain('更多房源')
     // 跨城汇总数字绝不出现在任何 section 链接上
     for (const platformOnly of ['777', '888', '999']) {
       expect(html).not.toContain(`>${platformOnly}</span> 个`)
@@ -158,7 +205,7 @@ describe('CityHomeView 编排层（OPT-035 Task 9）', () => {
     expect(html).toContain('收录楼盘')
   })
 
-  it('bandStats 全零时（无 live 城市）section 链接仍展示单城真实数字，不出现字面 0', () => {
+  it('bandStats 全零时（无 live 城市）section 链接统一展示查看更多，不出现字面 0', () => {
     const city = buildCity(2.5)
     const homepage = buildHomepage({ listings: 120, buildings: 45, businessAreas: 12 })
     const html = renderToStaticMarkup(createElement(CityHomeView, {
@@ -168,9 +215,7 @@ describe('CityHomeView 编排层（OPT-035 Task 9）', () => {
       bandStats: { listings: 0, buildings: 0, businessAreas: 0 },
       siteSettings: SITE_SETTINGS_FALLBACK,
     }))
-    expect(html).toContain('>12</span> 个商圈')
-    expect(html).toContain('更多楼盘 ›')
-    expect(html).toContain('更多房源 ›')
+    expect(html).toContain('查看更多')
     expect(html).not.toContain('>0</span>')
   })
 

@@ -71,9 +71,9 @@ function BentoCard({ card, prefix, citySlug, sizeClass }: Readonly<{
   )
 }
 
-export default function HomeDistrictBento({ cards, totalAreas, citySlug }: Readonly<{
+export default function HomeDistrictBento({ cards, citySlug }: Readonly<{
   cards: readonly DistrictCardViewModel[]
-  totalAreas: number
+  totalAreas?: number
   citySlug?: string
 }>) {
   if (cards.length === 0) return null
@@ -124,7 +124,7 @@ export default function HomeDistrictBento({ cards, totalAreas, citySlug }: Reado
         <div className="hm-section-head">
           <h2 className="hm-h2" id="hm-districts-title">热门商圈</h2>
           <Link href={`${prefix}/listings`} prefetch={false} className="hm-section-link" data-event-name="home_district_view_all">
-            全部 <span className="sf-num">{totalAreas.toLocaleString('en-US')}</span> 个商圈
+            查看更多
           </Link>
         </div>
         <div className="hm-bento">{body}</div>

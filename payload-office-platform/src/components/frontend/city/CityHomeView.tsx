@@ -22,7 +22,7 @@ type Homepage = Awaited<ReturnType<typeof getCachedHomepage>>
 
 /**
  * OPT-035 首页编排层（Apple 中性极简）：
- * Hero → 类型 → 商圈 → 楼盘 → 数据带 → 精选房源 → 选择我们 → 核心商圈 → 资讯
+ * Hero → 类型 → 商圈 → 楼盘 → 数据带 → 精选房源 → 选择我们 → 在售楼盘 → 在售房源 → 核心商圈 → 资讯
  * 各 section 自带空态整段不渲染逻辑，这里只做编排与数据分发。
  *
  * **两套 stats 口径，故意分开（不要合并回一个 prop）：**
@@ -90,6 +90,8 @@ export default function CityHomeView({ city, homepage, routeMode, bandStats, sit
       <HomeStatsBand stats={bandStats} avgResponseHours={city.profile.avgResponseHours} />
       <HomeListingsRail listings={homepage.featuredListings} citySlug={citySlug} totalCount={linkStats.listings} />
       <HomeValueProps items={siteSettings.valueProps} />
+      <HomeBuildingsRail buildings={homepage.saleBuildings ?? []} citySlug={citySlug} business="sale" />
+      <HomeListingsRail listings={homepage.saleListings ?? []} citySlug={citySlug} business="sale" />
       <HomeNearbyRail listings={homepage.nearbyListings} cityName={city.name} citySlug={citySlug} />
       <HomeNewsList articles={homepage.latestArticles} featuredArticle={homepage.featuredArticle} citySlug={citySlug} />
     </div>
