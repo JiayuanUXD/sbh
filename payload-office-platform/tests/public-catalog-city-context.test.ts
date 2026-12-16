@@ -246,9 +246,30 @@ describe('required city in public catalog context', () => {
         const ids = listings.filter(candidate => (candidate.building as { city: { slug: string } }).city.slug === values[2]).map(candidate => Number(candidate.id));
         return { rows: [{ ids, total: ids.length, filtered: false }] }
       }
+      if (text.includes('AS sale_area')) {
+        const rows = listings
+          .filter(candidate =>
+            (candidate.building as { city: { slug: string } }).city.slug === values[2]
+            && (!values[3] || (candidate.businessType ?? 'lease') === values[3]),
+          )
+          .map(candidate => {
+            const b = candidate.building as { id: number; slug: string }
+            return {
+              id: Number(b.id),
+              slug: String(b.slug),
+              group_key: String(b.slug),
+              listing_count: 1,
+              sale_area: Number(candidate.area ?? 0),
+            }
+          })
+        return { rows }
+      }
       if (text.includes('AS group_key')) {
         const rows = listings
-          .filter(candidate => (candidate.building as { city: { slug: string } }).city.slug === values[2])
+          .filter(candidate =>
+            (candidate.building as { city: { slug: string } }).city.slug === values[2]
+            && (!values[3] || (candidate.businessType ?? 'lease') === values[3]),
+          )
           .map(candidate => ({
             id: Number(candidate.id),
             slug: String(candidate.slug),

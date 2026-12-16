@@ -170,8 +170,8 @@ function mixedSupplyCacheTags(citySlug: string): string[] {
 
 const getCachedHomepageByCity = memoizeByCity((citySlug) =>
   unstable_cache(
-    // 首页是租赁语境（精选房源、热门商圈、按类型浏览都按租金展示），
-    // 出售供给不参与首页曝光，等出售频道上线后单独规划入口。
+    // 首页主区块为租赁语境（精选房源、热门商圈、按类型浏览都按租金展示），
+    // 「为什么选择我们」下方额外挂载独立的在售楼盘 / 在售房源两轨（在 getHomepage 内按 sale 口径单独查询）。
     //
     // `bucket` 参与缓存 key（unstable_cache 会把实参算进 key）：桶内洗牌的结果
     // 必须在同一天里稳定，否则 300s revalidate 一重算就换一批，变成 5 分钟一换。

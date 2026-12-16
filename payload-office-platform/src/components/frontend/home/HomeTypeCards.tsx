@@ -49,7 +49,7 @@ export default function HomeTypeCards({ typeSummaries, citySlug, cards }: Readon
       <div className="hm-container">
         <div className="hm-section-head">
           <h2 className="hm-h2" id="hm-types-title">按类型浏览</h2>
-          <Link href={`${prefix}/listings`} prefetch={false} className="hm-section-link" data-event-name="home_cat_view_all">查看全部房源 →</Link>
+          <Link href={`${prefix}/listings`} prefetch={false} className="hm-section-link" data-event-name="home_cat_view_all">查看更多</Link>
         </div>
         <ul className="hm-types" role="list">
           {cards.map((card) => {

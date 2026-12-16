@@ -95,6 +95,13 @@ export type HomepageBuildingCandidate = Readonly<{
   id: number;
   groupKey: string;
 }>;
+export type HomepageSaleBuildingCandidate = Readonly<{
+  id: number;
+  slug: string;
+  groupKey: string;
+  listingCount: number;
+  saleArea: number;
+}>;
 export type HomepageListingCandidate = Readonly<{
   id: number;
   slug: string;
@@ -120,6 +127,10 @@ export interface SupplyAdapter {
   findHomepageBuildingOverview?(ctx: SearchContext, visibleAreaSlugs: readonly string[]): Promise<HomepageBuildingOverview>;
   /** 首页精选房源全站轮换候选：只读取 ID / slug / isFeatured / 分组键，按推荐顺序输出，不水合全城房源。 */
   findHomepageListingCandidates?(ctx: SearchContext): Promise<readonly HomepageListingCandidate[]>;
+  /** 首页在售楼盘全站轮换候选：复用统一有效供给 SQL（businessType=sale），仅返回有在售供给的楼盘及聚合面积/套数。 */
+  findHomepageSaleBuildingCandidates?(ctx: SearchContext): Promise<readonly HomepageSaleBuildingCandidate[]>;
+  /** 首页在售房源全站轮换候选：复用统一有效供给 SQL（businessType=sale），不水合全城房源。 */
+  findHomepageSaleListingCandidates?(ctx: SearchContext): Promise<readonly HomepageListingCandidate[]>;
   /** 区域落地页（OPT-119）：整城行政区 / 商圈在有效供给口径下的统计行，一次扫描。 */
   findAreaLandingStats?(ctx: SearchContext): Promise<readonly AreaLandingStatsRow[]>;
   /** 区域落地页「相关资讯」：`relatedDistricts` 命中任一地点 ID 的已发布资讯，按发布时间倒序。 */
@@ -1259,6 +1270,47 @@ export function createPayloadSupplyAdapter(): SupplyAdapter {
     return documents;
   }
 
+  async function queryHomepageListingCandidates(ctx: SearchContext): Promise<HomepageListingCandidate[]> {
+    const payload = await getPayload();
+    const pool = (payload.db as unknown as { pool: {
+      query: (text: string, values: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>
+    } }).pool;
+    const values = [
+      new Date(ctx.asOf).toISOString(),
+      null,
+      ctx.city,
+      ctx.businessType ?? null,
+      ["traditional-office", "serviced-office", "coworking", "full-floor"],
+    ];
+    const result = await pool.query(
+      `SELECT l.id, l.slug,
+        COALESCE(l.is_featured, false) AS is_featured,
+        COALESCE(ba.slug, dist.slug, b.slug, 'listing:' || l.id::text) AS group_key
+        ${effectiveSupplySqlFrom("LEFT JOIN locations ba ON ba.id = b.business_district_id")}
+        AND l.listing_type::text = ANY($5::text[])
+        ORDER BY COALESCE(l.is_featured, false) DESC,
+          date_trunc('milliseconds', l.updated_at) DESC NULLS LAST,
+          l.id ASC`,
+      values,
+    );
+    return result.rows.map((row) => {
+      if (
+        !Number.isSafeInteger(row.id) ||
+        typeof row.slug !== "string" ||
+        typeof row.is_featured !== "boolean" ||
+        typeof row.group_key !== "string"
+      ) {
+        throw new Error("无效的首页房源轮换候选");
+      }
+      return {
+        id: Number(row.id),
+        slug: row.slug,
+        isFeatured: row.is_featured,
+        groupKey: row.group_key,
+      };
+    });
+  }
+
   return {
     async findBuildingPageSelection(input, ctx) {
       const ordered = await readBuildingSlugOrder(ctx);
@@ -1314,44 +1366,59 @@ export function createPayloadSupplyAdapter(): SupplyAdapter {
       return { count, representatives, areas: [...areas.values()].map(({ slug, names }) => ({ slug, names })), candidates };
     },
     async findHomepageListingCandidates(ctx) {
+      return queryHomepageListingCandidates(ctx);
+    },
+    async findHomepageSaleBuildingCandidates(ctx) {
       const payload = await getPayload();
       const pool = (payload.db as unknown as { pool: {
         query: (text: string, values: unknown[]) => Promise<{ rows: Record<string, unknown>[] }>
       } }).pool;
+      const saleCtx: SearchContext = { ...ctx, businessType: "sale" };
       const values = [
-        new Date(ctx.asOf).toISOString(),
+        new Date(saleCtx.asOf).toISOString(),
         null,
-        ctx.city,
-        ctx.businessType ?? null,
-        ["traditional-office", "serviced-office", "coworking", "full-floor"],
+        saleCtx.city,
+        saleCtx.businessType ?? "sale",
       ];
       const result = await pool.query(
-        `SELECT l.id, l.slug,
-          COALESCE(l.is_featured, false) AS is_featured,
-          COALESCE(ba.slug, dist.slug, b.slug, 'listing:' || l.id::text) AS group_key
+        `SELECT b.id, b.slug,
+          COALESCE(ba.slug, dist.slug, b.slug) AS group_key,
+          COUNT(l.id)::int AS listing_count,
+          COALESCE(SUM(CASE WHEN l.area > 0 THEN l.area ELSE 0 END), 0)::float8 AS sale_area
           ${effectiveSupplySqlFrom("LEFT JOIN locations ba ON ba.id = b.business_district_id")}
-          AND l.listing_type::text = ANY($5::text[])
-          ORDER BY COALESCE(l.is_featured, false) DESC,
-            date_trunc('milliseconds', l.updated_at) DESC NULLS LAST,
-            l.id ASC`,
+          GROUP BY b.id, b.slug, b.recommended_order, b.updated_at, ba.slug, dist.slug
+          ORDER BY COALESCE(b.recommended_order, 0) ASC,
+            date_trunc('milliseconds', b.updated_at) DESC NULLS LAST,
+            b.id ASC`,
         values,
       );
       return result.rows.map((row) => {
+        const listingCount = typeof row.listing_count === "string" ? Number(row.listing_count) : row.listing_count;
+        const saleArea = typeof row.sale_area === "string" ? Number(row.sale_area) : row.sale_area;
         if (
           !Number.isSafeInteger(row.id) ||
           typeof row.slug !== "string" ||
-          typeof row.is_featured !== "boolean" ||
-          typeof row.group_key !== "string"
+          typeof row.group_key !== "string" ||
+          typeof listingCount !== "number" ||
+          !Number.isSafeInteger(listingCount) ||
+          listingCount <= 0 ||
+          typeof saleArea !== "number" ||
+          !Number.isFinite(saleArea) ||
+          saleArea < 0
         ) {
-          throw new Error("无效的首页房源轮换候选");
+          throw new Error("无效的首页在售楼盘轮换候选");
         }
         return {
           id: Number(row.id),
           slug: row.slug,
-          isFeatured: row.is_featured,
           groupKey: row.group_key,
+          listingCount,
+          saleArea,
         };
       });
+    },
+    async findHomepageSaleListingCandidates(ctx) {
+      return queryHomepageListingCandidates({ ...ctx, businessType: "sale" });
     },
     async findAreaLandingStats(ctx) {
       const payload = await getPayload();

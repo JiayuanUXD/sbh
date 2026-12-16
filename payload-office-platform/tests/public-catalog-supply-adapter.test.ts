@@ -985,4 +985,83 @@ describe("Payload public catalog supply adapter", () => {
     expect(r2.count).toBe(1);
     expect(metaCalls).toBe(1);
   });
+
+  it("findHomepageSaleBuildingCandidates 与 findHomepageSaleListingCandidates 使用统一有效供给 SQL 并固定 sale 口径", async () => {
+    const adapter = createPayloadSupplyAdapter();
+    const calls: Array<{ text: string; values: unknown[] }> = [];
+    payloadState.query.mockImplementation((text: string, values: unknown[]) => {
+      calls.push({ text, values });
+      if (text.includes("sale_area")) {
+        return Promise.resolve({
+          rows: [
+            { id: 301, slug: "sale-tower-1", group_key: "lujiazui", listing_count: 3, sale_area: 1850.5 },
+          ],
+        });
+      }
+      return Promise.resolve({
+        rows: [
+          { id: 901, slug: "sale-listing-1", is_featured: true, group_key: "lujiazui" },
+        ],
+      });
+    });
+
+    const leaseCtx = createSearchContext("shanghai", undefined, "lease");
+    const saleBuildings = await adapter.findHomepageSaleBuildingCandidates!(leaseCtx);
+    const saleListings = await adapter.findHomepageSaleListingCandidates!(leaseCtx);
+
+    expect(saleBuildings).toEqual([
+      { id: 301, slug: "sale-tower-1", groupKey: "lujiazui", listingCount: 3, saleArea: 1850.5 },
+    ]);
+    expect(saleListings).toEqual([
+      { id: 901, slug: "sale-listing-1", isFeatured: true, groupKey: "lujiazui" },
+    ]);
+    expect(calls).toHaveLength(2);
+    // 即使传入 leaseCtx，两个方法内部都强制以 businessType = 'sale' 查统一有效供给
+    expect(calls[0].values[3]).toBe("sale");
+    expect(calls[1].values[3]).toBe("sale");
+    expect(calls[0].text).toContain("listing_reports");
+    expect(calls[1].text).toContain("listing_reports");
+  });
+
+  it("getHomepage 轮换并水合在售楼盘与在售房源，附带在售面积与套数且水合上下文为 sale", async () => {
+    const saleBuildingCandidates = Array.from({ length: 24 }, (_, index) => ({
+      id: 700 + index,
+      slug: `sale-b-${index}`,
+      groupKey: `area-${Math.floor(index / 3)}`,
+      listingCount: 2 + (index % 3),
+      saleArea: 500 + index * 100,
+    }));
+    const saleListingCandidates = Array.from({ length: 24 }, (_, index) => ({
+      id: 800 + index,
+      slug: `sale-l-${index}`,
+      isFeatured: index < 3,
+      groupKey: `area-${Math.floor(index / 3)}`,
+    }));
+
+    const saleHydrateContexts: Array<string | undefined> = [];
+    const adapter = makeHomepageAdapter({
+      findHomepageBuildingOverview: async () => ({ count: 0, representatives: [], areas: [], candidates: [] }),
+      findHomepageListingCandidates: async () => [],
+      findHomepageListingAggregate: async () => ({ count: 0, types: [], nearbyCandidates: [] }),
+      findHomepageSaleBuildingCandidates: async () => saleBuildingCandidates,
+      findHomepageSaleListingCandidates: async () => saleListingCandidates,
+      findEffectiveBuildingsByIds: async (ids) => ids.map((id) => makeBuilding({ id, slug: `sale-b-${id - 700}` })),
+      findEffectiveListingsByIds: async (ids, ctx) => {
+        saleHydrateContexts.push(ctx.businessType);
+        return ids.map((id) => makeListing({ id, slug: `sale-l-${id - 800}`, businessType: "sale", isFeatured: id < 803 }));
+      },
+    });
+
+    const hpA = await getHomepage(createSearchContext("shanghai", undefined, "lease"), { bucket: 1001 }, adapter);
+    const hpB = await getHomepage(createSearchContext("shanghai", undefined, "lease"), { bucket: 1002 }, adapter);
+
+    expect(hpA.saleBuildings).toHaveLength(18);
+    expect(hpA.saleListings).toHaveLength(18);
+    expect(hpA.saleBuildings?.[0]?.listingCount).toBeGreaterThanOrEqual(2);
+    expect(hpA.saleBuildings?.[0]?.leasableArea).toBeGreaterThanOrEqual(500);
+    expect(hpA.saleBuildings?.slice(0, 2).map((b) => b.id)).toEqual([700, 701]);
+    expect(hpA.saleBuildings?.map((b) => b.id)).not.toEqual(hpB.saleBuildings?.map((b) => b.id));
+    expect(hpA.saleListings?.map((l) => l.id)).not.toEqual(hpB.saleListings?.map((l) => l.id));
+    expect(saleHydrateContexts).toEqual(["sale", "sale"]);
+  });
 });

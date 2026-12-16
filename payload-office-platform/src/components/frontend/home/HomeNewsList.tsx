@@ -47,7 +47,7 @@ export default function HomeNewsList({ articles, featuredArticle, citySlug }: Re
       <div className="hm-container">
         <div className="hm-section-head">
           <h2 className="hm-h2" id="hm-news-title">资讯</h2>
-          <Link href={newsListHref} prefetch={false} className="hm-section-link" data-event-name="home_news_view_all">更多资讯 →</Link>
+          <Link href={newsListHref} prefetch={false} className="hm-section-link" data-event-name="home_news_view_all">查看更多</Link>
         </div>
         <div className="hm-news__grid">
           <Link
