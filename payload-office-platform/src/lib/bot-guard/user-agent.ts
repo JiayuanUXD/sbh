@@ -56,3 +56,20 @@ export function classifyUserAgent(ua: string | null): UaVerdict {
   }
   return { deny: false, rule: null, family }
 }
+
+/** 低于该主版本的桌面 Chrome 距今已逾 4 年，线上高频出现在住宅代理池扫筛选页的固定旧 UA 中。 */
+export const LEGACY_CHROME_MAX_MAJOR = 100
+
+const CHROME_MAJOR_PATTERN = /\bChrome\/(\d+)\./i
+/** 移动端与国产 App 内置 WebView 仍可能携带较老内核，显式豁免避免误伤真实访客。 */
+const LEGACY_CHROME_EXEMPT_PATTERN = /Mobile|MicroMessenger|WeChat|DingTalk|QQ\//i
+
+/** 仅用于 `page-filter` 筛选组合页：识别伪装成古董桌面 Chrome (<100) 的代理池采集器。 */
+export function isLegacyDesktopChrome(ua: string | null): boolean {
+  if (!ua) return false
+  if (LEGACY_CHROME_EXEMPT_PATTERN.test(ua)) return false
+  const match = CHROME_MAJOR_PATTERN.exec(ua)
+  if (!match) return false
+  const major = Number(match[1])
+  return Number.isFinite(major) && major > 0 && major < LEGACY_CHROME_MAX_MAJOR
+}

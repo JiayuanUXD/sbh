@@ -119,6 +119,72 @@ describe('evaluateGuard 模式', () => {
       action: 'allow',
     })
   })
+
+  it('古董桌面 Chrome (<100) 访问筛选参数页直接 403，不误伤无参页与移动端/微信', async () => {
+    const legacyDesktop =
+      'Mozilla/5.0 (Windows NT 6.1; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/89.0.4382.0 Safari/537.36'
+    const legacyWechat =
+      'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/86.0.4240.99 Mobile Safari/537.36 MicroMessenger/8.0.40'
+
+    const m = make()
+    // 筛选页直接 403
+    expect(
+      await evaluateGuard(
+        input({
+          pathname: '/shanghai/buildings/foo-123',
+          search: '?areaMin=100&availableBefore=2026-12-04',
+          userAgent: legacyDesktop,
+        }),
+        m.deps,
+      ),
+    ).toEqual({ action: 'deny', status: 403 })
+    expect(m.events.at(-1)).toMatchObject({
+      kind: 'denied',
+      cls: 'page-filter',
+      rule: 'legacy-chrome-filter',
+    })
+
+    // 无参规范页放行
+    expect(
+      await evaluateGuard(
+        input({
+          pathname: '/shanghai/buildings/foo-123',
+          userAgent: legacyDesktop,
+        }),
+        m.deps,
+      ),
+    ).toEqual({ action: 'allow' })
+
+    // 微信 / 移动端即便老内核也放行
+    expect(
+      await evaluateGuard(
+        input({
+          pathname: '/shanghai/buildings/foo-123',
+          search: '?areaMin=100',
+          userAgent: legacyWechat,
+        }),
+        m.deps,
+      ),
+    ).toEqual({ action: 'allow' })
+
+    // observe 模式仅记 would_deny 不拦截
+    const obs = make({ mode: 'observe' })
+    expect(
+      await evaluateGuard(
+        input({
+          pathname: '/shanghai/buildings/foo-123',
+          search: '?areaMin=100',
+          userAgent: legacyDesktop,
+        }),
+        obs.deps,
+      ),
+    ).toEqual({ action: 'allow' })
+    expect(obs.events.at(-1)).toMatchObject({
+      kind: 'would_deny',
+      cls: 'page-filter',
+      rule: 'legacy-chrome-filter',
+    })
+  })
 })
 
 describe('evaluateGuard 分类与 IP', () => {

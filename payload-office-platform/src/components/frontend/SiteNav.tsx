@@ -228,7 +228,7 @@ export default function SiteNav({
           const link = (
             <Link
               href={href}
-              prefetch={item.href.startsWith('/listings') ? false : undefined}
+              prefetch={false}
               className="site-nav__link"
               aria-current={current ? 'page' : undefined}
               aria-haspopup={children.length > 0 ? 'true' : undefined}
@@ -382,7 +382,7 @@ export default function SiteNav({
                   <React.Fragment key={item.href}>
                     <Link
                       href={href}
-                      prefetch={item.href.startsWith('/listings') ? false : undefined}
+                      prefetch={false}
                       className="mobile-drawer__link"
                       aria-current={current ? 'page' : undefined}
                       onClick={close}
@@ -449,6 +449,7 @@ export default function SiteNav({
                     <Link
                       key={city.slug}
                       href={href}
+                      prefetch={false}
                       className="mobile-drawer__link"
                       aria-current={city.slug === citySlug ? 'page' : undefined}
                       onClick={() => {

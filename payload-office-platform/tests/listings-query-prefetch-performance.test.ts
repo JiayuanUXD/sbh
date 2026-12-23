@@ -103,10 +103,12 @@ describe('OPT-026 route cache and prefetch contracts', () => {
     // 会出现 prefetch={false} 字样——若真去读该文件断言这个字符串，断言会
     // 因为字符串根本不在那份源码里而失去意义。FilterPill.tsx 是唯一的真源，
     // 守住它就守住了移动端这条链路（首次遗漏正是因为守卫当初没覆盖到它）。
-    const [homeTypeCards, homeDistrictBento, siteNav, filterFormC, filterPill] = await Promise.all([
+    const [homeTypeCards, homeDistrictBento, siteHeader, siteNav, siteFooter, filterFormC, filterPill] = await Promise.all([
       readFile(resolve(ROOT, 'src/components/frontend/home/HomeTypeCards.tsx'), 'utf8'),
       readFile(resolve(ROOT, 'src/components/frontend/home/HomeDistrictBento.tsx'), 'utf8'),
+      readFile(resolve(ROOT, 'src/components/frontend/SiteHeader.tsx'), 'utf8'),
       readFile(resolve(ROOT, 'src/components/frontend/SiteNav.tsx'), 'utf8'),
+      readFile(resolve(ROOT, 'src/components/frontend/SiteFooter.tsx'), 'utf8'),
       readFile(resolve(ROOT, 'src/components/frontend/listing/FilterFormC.tsx'), 'utf8'),
       readFile(resolve(ROOT, 'src/components/frontend/listing/FilterPill.tsx'), 'utf8'),
     ])
@@ -116,9 +118,11 @@ describe('OPT-026 route cache and prefetch contracts', () => {
     expect(homeTypeCards).toContain("href={`${prefix}${target.href}`} prefetch={false}")
     expect(homeDistrictBento).toContain('/listings?district=${encodeURIComponent(card.slug)}')
     expect(homeDistrictBento).toContain('prefetch={false}')
-    expect(siteNav).toContain(
-      "prefetch={item.href.startsWith('/listings') ? false : undefined}",
-    )
+    // 全站页头/主导航/页脚链接一律禁用自动预取，避免无头采集器打开每页时顺带触发十余次 _rsc 预取请求。
+    expect(siteHeader).toContain('prefetch={false}')
+    expect(siteNav).not.toContain("prefetch={item.href.startsWith('/listings') ? false : undefined}")
+    expect(siteNav.match(/prefetch=\{false\}/g)?.length ?? 0).toBeGreaterThanOrEqual(5)
+    expect(siteFooter.match(/prefetch=\{false\}/g)?.length ?? 0).toBeGreaterThanOrEqual(2)
     expect(filterFormC).toContain('prefetch={false}')
     expect(filterPill).toContain('prefetch={false}')
   })
