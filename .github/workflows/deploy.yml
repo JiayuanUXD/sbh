@@ -490,11 +490,14 @@ jobs:
           # 网络层失败同样会在 `bash -e` 下直接中断步骤。
           # 必须同时要求 curl 退出码为 0：响应头 200 之后正文卡住（流式页面挂在
           # Suspense 上）时 http_code 仍是 200，只看它会把半截页面当成通过。
+          # 生产开启 BOT_GUARD_MODE=enforce 后裸 curl 默认 UA (`curl/8.x`) 会命中
+          # DENY_UA_RULES 返回 403（run 51269777746），页面探测必须显式带非拦截 UA。
+          SMOKE_UA="Mozilla/5.0 (compatible; SBH-Deploy-Smoke/1.0)"
           home=000
           home_exit=1
           for attempt in 1 2; do
             home_exit=0
-            home=$(curl -sSL --max-time 60 -o /dev/null -w "%{http_code}" "$URL/") || home_exit=$?
+            home=$(curl -sSL -A "$SMOKE_UA" --max-time 60 -o /dev/null -w "%{http_code}" "$URL/") || home_exit=$?
             echo "GET / -> HTTP $home curl_exit=$home_exit（第 $attempt 次）"
             if [ "$home" = "200" ] && [ "$home_exit" = "0" ]; then break; fi
           done
@@ -551,12 +554,14 @@ jobs:
           # 判通过要 HTTP 200 **且** curl 退出码 0：正文卡住/截断时 http_code 仍是 200
           # （PR #211 Codex 审查指出），只看状态码会把半截页面放行、发布照样成功。
           # 用显式 if + exit 1：`test a && test b` 前一项失败时 `bash -e` 不会退出。
+          # 同灰度冒烟：显式带非拦截 UA，避免被 bot-guard(enforce) 拦成 403。
+          SMOKE_UA="Mozilla/5.0 (compatible; SBH-Deploy-Smoke/1.0)"
           for path in / /shanghai /admin; do
             code=000
             curl_exit=1
             for attempt in 1 2; do
               curl_exit=0
-              code=$(curl -sSL --max-time 60 -o /dev/null -w "%{http_code}" "$URL$path") || curl_exit=$?
+              code=$(curl -sSL -A "$SMOKE_UA" --max-time 60 -o /dev/null -w "%{http_code}" "$URL$path") || curl_exit=$?
               echo "GET $path -> HTTP $code curl_exit=$curl_exit（第 $attempt 次）"
               if [ "$code" = "200" ] && [ "$curl_exit" = "0" ]; then break; fi
             done
