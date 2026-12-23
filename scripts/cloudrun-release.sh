@@ -306,8 +306,10 @@ cmd_smoke() {
   [ "$canary_ok" -ge 1 ] || { warn "20 次请求均未命中健康的新版本"; fail=1; }
 
   log "冒烟：页面可达性"
+  # 生产开启 BOT_GUARD_MODE=enforce 后裸 curl 会命中 DENY_UA_RULES 返回 403，显式带非拦截 UA
+  local SMOKE_UA="Mozilla/5.0 (compatible; SBH-Deploy-Smoke/1.0)"
   for p in / /admin /listings; do
-    code="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$SITE_URL$p" 2>/dev/null || echo 000)"
+    code="$(curl -sSL -A "$SMOKE_UA" --max-time 20 -o /dev/null -w '%{http_code}' "$SITE_URL$p" 2>/dev/null || echo 000)"
     echo "  $p -> HTTP $code"
     [ "$code" = "200" ] || fail=1
   done

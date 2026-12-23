@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
+import { classifyUserAgent } from '@/lib/bot-guard/user-agent'
 import { NEXT_AUTOLOADED_ENV_FILES } from '@/lib/runtime/local-production-env-guard'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
@@ -375,6 +376,47 @@ describe('生产部署配置', () => {
     expect(verify).toContain('if [ "$code" != "200" ] || [ "$curl_exit" != "0" ]; then')
     // `test a && test b` 在 bash -e 下前一项失败不会退出，不能用来当门槛。
     expect(verify).not.toMatch(/^\s*test "\$code" = "200"/m)
+  })
+
+  it('页面冒烟与全量后验证显式携带非拦截 UA，避免被 bot-guard(enforce) 判成 curl 403', () => {
+    // 病根（run 51269777746，2026-12-23）：生产开启 BOT_GUARD_MODE=enforce 后首次发版，
+    // /api/health 走 bypass 全 200，但灰度冒烟与全量后验证的页面探测用裸 curl，默认
+    // UA `curl/8.x` 命中 bot-guard DENY_UA_RULES 返回 403，触发误回滚。
+    for (const name of ['Smoke test（灰度版本健康检查）', '全量发布后验证']) {
+      const block = stepBlock(workflow(), name)
+      const uaMatch = block.match(/^\s*SMOKE_UA="([^"]+)"/m)
+      expect(uaMatch, `${name} 必须定义非空 SMOKE_UA`).not.toBeNull()
+      const ua = uaMatch![1]
+      expect(
+        classifyUserAgent(ua),
+        `${name} 的 SMOKE_UA (${ua}) 不能被 bot-guard UA 规则拦截`,
+      ).toMatchObject({ deny: false })
+
+      const pageCurlLines = block
+        .split('\n')
+        .filter(
+          (line) =>
+            !line.trim().startsWith('#') &&
+            line.includes('$(curl') &&
+            !line.includes('/api/health'),
+        )
+      expect(pageCurlLines.length, `${name} 应包含页面探测 curl`).toBeGreaterThan(0)
+      for (const line of pageCurlLines) {
+        expect(line, `${name} 页面探测必须显式带 -A "$SMOKE_UA"`).toContain('-A "$SMOKE_UA"')
+      }
+    }
+
+    const releaseScript = readFileSync(
+      resolve(repositoryRoot, 'scripts/cloudrun-release.sh'),
+      'utf8',
+    )
+    const smokeFnStart = releaseScript.indexOf('cmd_smoke() {')
+    expect(smokeFnStart, '找不到 cmd_smoke()').toBeGreaterThan(-1)
+    const smokeFn = releaseScript.slice(smokeFnStart, releaseScript.indexOf('\n}', smokeFnStart))
+    const localUaMatch = smokeFn.match(/SMOKE_UA="([^"]+)"/)
+    expect(localUaMatch, 'scripts/cloudrun-release.sh 的 cmd_smoke 必须定义 SMOKE_UA').not.toBeNull()
+    expect(classifyUserAgent(localUaMatch![1])).toMatchObject({ deny: false })
+    expect(smokeFn).toContain('-A "$SMOKE_UA"')
   })
 
   it('等待部署记录就绪后再切流，并允许稳定旧版本健康接口返回 404', () => {
