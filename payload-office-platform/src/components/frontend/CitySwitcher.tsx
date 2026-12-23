@@ -175,6 +175,7 @@ export default function CitySwitcher({ cities, defaultCity, multiCityRoutingEnab
               <Link
                 key={city.slug}
                 href={href}
+                prefetch={false}
                 role="menuitem"
                 tabIndex={-1}
                 className="city-switcher__option"

@@ -51,7 +51,7 @@ function FooterContents({
         style={{ '--footer-cols': settings.footerColumns.length } as React.CSSProperties}
       >
         <div className="site-footer__brand">
-          <Link href={multiCityRoutingEnabled && citySlug ? `/${citySlug}` : '/'} className="site-footer__logo">
+          <Link href={multiCityRoutingEnabled && citySlug ? `/${citySlug}` : '/'} prefetch={false} className="site-footer__logo">
             {settings.logo ? (
               isSvg ? (
                 <span
@@ -87,7 +87,7 @@ function FooterContents({
                   const href = citySlug ? cityAwareHref(link.href, citySlug, multiCityRoutingEnabled) : link.href
                   return (
                     <li key={link.href}>
-                      <Link href={href} className="site-footer__link">{link.label}</Link>
+                      <Link href={href} prefetch={false} className="site-footer__link">{link.label}</Link>
                     </li>
                   )
                 })}

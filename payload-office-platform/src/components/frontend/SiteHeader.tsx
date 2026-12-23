@@ -74,6 +74,7 @@ function HeaderContents({
     <>
       <Link
         href={multiCityRoutingEnabled && currentCity ? `/${currentCity.slug}` : '/'}
+        prefetch={false}
         className="site-logo"
         aria-label={`${brand.siteName}首页`}
       >

@@ -8,7 +8,7 @@ import type { createLimiter, ClassLimits } from './limiter'
 import type { createGuardLogger, GuardDecisionKind, GuardLogEvent } from './log'
 import { classifyPath, type GuardClass } from './path-class'
 import { claimedEngine, type SearchEngineVerdict } from './search-engine'
-import { classifyUserAgent } from './user-agent'
+import { classifyUserAgent, isLegacyDesktopChrome } from './user-agent'
 import { resolveTrustedClientIp } from '../api/trusted-client-ip'
 
 /**
@@ -152,6 +152,14 @@ export async function evaluateGuard(input: GuardInput, deps: GuardDeps): Promise
     // 未决的引擎不做 UA 拦截（DNS 不可用不能伤 SEO）
     if (!unresolvedEngine && uaVerdict.deny && uaVerdict.rule !== null) {
       const out = applyMode({ type: 'deny', rule: uaVerdict.rule }, { config, cls, ip, uaFamily })
+      safeRecord(out.event)
+      return out.action
+    }
+
+    // 针对 5 万 IP 住宅代理池使用古董桌面 Chrome (<100) 轮询刷筛选页的特征拦截；
+    // 仅作用于 page-filter（不伤无参规范页、搜索引擎与移动端/微信 WebView）。
+    if (!unresolvedEngine && cls === 'page-filter' && isLegacyDesktopChrome(ua)) {
+      const out = applyMode({ type: 'deny', rule: 'legacy-chrome-filter' }, { config, cls, ip, uaFamily })
       safeRecord(out.event)
       return out.action
     }
