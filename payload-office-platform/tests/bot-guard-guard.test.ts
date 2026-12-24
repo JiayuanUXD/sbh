@@ -480,3 +480,39 @@ describe('evaluateGuard 筛选页并发上限', () => {
     expect(broken.events.at(-1)).toMatchObject({ kind: 'guard_error' })
   })
 })
+
+describe('evaluateGuard 带筛选参数的预取请求（预取头可伪造，不能绕过筛选页防护）', () => {
+  const prefetch = (over: Parameters<typeof input>[0] = {}) =>
+    input({ pathname: '/shanghai/buildings', search: '?areaMin=100', isPrefetch: true, ...over })
+
+  it('名额已满 → 429', async () => {
+    const m = make({ tryEnter: () => false })
+    expect(await evaluateGuard(prefetch(), m.deps)).toMatchObject({ action: 'limit', status: 429 })
+    expect(m.events.at(-1)).toMatchObject({ cls: 'page-prefetch', rule: 'filter-concurrency' })
+  })
+
+  it('只声明非中文语言 → 403', async () => {
+    const m = make()
+    expect(await evaluateGuard(prefetch({ acceptLanguage: 'en-US,en;q=0.9' }), m.deps)).toEqual({ action: 'deny', status: 403 })
+    expect(m.events.at(-1)).toMatchObject({ cls: 'page-prefetch', rule: 'non-chinese-filter' })
+  })
+
+  it('单 IP 限速仍用预取自己的桶', async () => {
+    const m = make()
+    expect(await evaluateGuard(prefetch(), m.deps)).toEqual({ action: 'allow' })
+    expect(m.check).toHaveBeenCalledWith('198.51.100.9|page-prefetch', CLASS_LIMITS['page-prefetch'])
+  })
+
+  it('不带筛选参数的预取不受影响，也不占名额', async () => {
+    const m = make({ tryEnter: () => false })
+    expect(await evaluateGuard(prefetch({ search: '', acceptLanguage: 'en-US' }), m.deps)).toEqual({ action: 'allow' })
+    expect(m.tryEnter).not.toHaveBeenCalled()
+  })
+
+  it('非页面类请求恰好带同名参数时不受影响', async () => {
+    const m = make({ tryEnter: () => false })
+    const media = input({ pathname: '/api/media/file/a.jpg', search: '?type=x', acceptLanguage: 'en-US' })
+    expect(await evaluateGuard(media, m.deps)).toEqual({ action: 'allow' })
+    expect(m.tryEnter).not.toHaveBeenCalled()
+  })
+})

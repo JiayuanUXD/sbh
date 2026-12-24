@@ -9,6 +9,7 @@ import {
 import type { FilterGate } from './filter-gate'
 import type { createLimiter, ClassLimits } from './limiter'
 import type { createGuardLogger, GuardDecisionKind, GuardLogEvent } from './log'
+import { hasCrawlTrapQuery } from './crawl-trap'
 import { classifyPath, type GuardClass } from './path-class'
 import { claimedEngine, type SearchEngineVerdict } from './search-engine'
 import { classifyUserAgent, isLegacyDesktopChrome } from './user-agent'
@@ -170,9 +171,14 @@ export async function evaluateGuard(input: GuardInput, deps: GuardDeps): Promise
       return out.action
     }
 
+    // 预取头可伪造：带筛选参数的预取仍用自己的限速桶，但不能绕过下面两条筛选页防护。
+    // 站内筛选链接都关了预取，真人不会因此多占名额。
+    const isFilterPage =
+      cls === 'page-filter' || (cls === 'page-prefetch' && hasCrawlTrapQuery(input.search))
+
     // 现代 UA + 海量一次性 IP 的代理池，靠浏览器语言识别（见 accept-language.ts）。
     // 代价：只装了外语的真实浏览器用不了筛选；无参页面照常打开。
-    if (!unresolvedEngine && cls === 'page-filter' && declaresOnlyNonChinese(input.headers.acceptLanguage)) {
+    if (!unresolvedEngine && isFilterPage && declaresOnlyNonChinese(input.headers.acceptLanguage)) {
       const out = applyMode({ type: 'deny', rule: 'non-chinese-filter' }, { config, cls, ip, uaFamily })
       safeRecord(out.event)
       return out.action
@@ -191,7 +197,7 @@ export async function evaluateGuard(input: GuardInput, deps: GuardDeps): Promise
     }
 
     // 必须放最后：前面已拦下的请求不能占名额
-    if (cls === 'page-filter' && !deps.filterGate.tryEnter()) {
+    if (isFilterPage && !deps.filterGate.tryEnter()) {
       const out = applyMode(
         { type: 'limit', rule: 'filter-concurrency', retryAfterSeconds: FILTER_BUSY_RETRY_SECONDS },
         { config, cls, ip, uaFamily },

@@ -11,7 +11,10 @@ import type { ServerResponse } from 'node:http'
 
 const REQUEST_START_CHANNEL = 'http.server.request.start'
 
-type ResponseTracker = Readonly<{ current(): ServerResponse | null; stop(): void }>
+/** 已关闭的响应只留一个标记：过闸时仍须知道「有过响应、但客户端已断开」。 */
+type TrackedResponse = ServerResponse | 'closed'
+
+type ResponseTracker = Readonly<{ current(): TrackedResponse | null; stop(): void }>
 
 /**
  * 让 proxy 拿到本次请求的真实 Node 响应。
@@ -21,14 +24,14 @@ type ResponseTracker = Readonly<{ current(): ServerResponse | null; stop(): void
  * 在这里把响应放进 AsyncLocalStorage，同一请求后续的异步链路都能取到。
  */
 export function trackCurrentResponse(): ResponseTracker {
-  const storage = new AsyncLocalStorage<{ response: ServerResponse | null }>()
+  const storage = new AsyncLocalStorage<{ response: TrackedResponse }>()
   const onStart = (message: unknown): void => {
     const { response } = message as { response: ServerResponse }
-    const holder: { response: ServerResponse | null } = { response }
+    const holder: { response: TrackedResponse } = { response }
     storage.enterWith(holder)
     // 由本请求派生出的长寿命异步资源会一直引用 holder，关闭后放手以免拖住响应对象
     response.once('close', () => {
-      holder.response = null
+      holder.response = 'closed'
     })
   }
   subscribe(REQUEST_START_CHANNEL, onStart)
@@ -43,7 +46,7 @@ export type FilterGate = Readonly<{ tryEnter(): boolean; inFlight(): number }>
 export function createFilterGate(
   deps: Readonly<{
     max: number
-    currentResponse(): ServerResponse | null
+    currentResponse(): TrackedResponse | null
     /** 客户端提前断开后名额继续占用的时长。 */
     abandonedHoldMs: number
   }>,
@@ -63,17 +66,15 @@ export function createFilterGate(
       const release = (): void => {
         active -= 1
       }
-      const onClose = (): void => {
-        if (response.writableFinished) {
-          release()
-          return
-        }
-        // 客户端先走了，但已发出的查询与渲染不会随之取消。立刻归还的话，
-        // 「发完就断」的流量（故障期间 7.7 万次 499）等于没有上限。
-        setTimeout(release, deps.abandonedHoldMs).unref()
+      // 客户端先走了，但查询与渲染不会随之取消。立刻归还的话，
+      // 「发完就断」的流量（故障期间 7.7 万次 499）等于没有上限。
+      const releaseLater = (): void => void setTimeout(release, deps.abandonedHoldMs).unref()
+      if (response === 'closed') {
+        // 过闸前（如等待搜索引擎验真时）就已断开，放行后页面照样会渲染
+        releaseLater()
+        return true
       }
-      if (response.closed) onClose()
-      else response.once('close', onClose)
+      response.once('close', () => (response.writableFinished ? release() : releaseLater()))
       return true
     },
   }

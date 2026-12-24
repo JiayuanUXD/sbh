@@ -101,20 +101,29 @@ describe('createFilterGate', () => {
     expect(gate.inFlight()).toBe(0)
   })
 
-  it('过闸前客户端就已断开：close 不会再触发，名额仍须到时归还', async () => {
-    const server = createServer()
-    servers.push(server)
-    const closedResponse = await new Promise<ServerResponse>((resolve) => {
-      server.on('request', (_req, res) => res.once('close', () => resolve(res)))
+  it('过闸前（如等待搜索引擎验真时）客户端就已断开：仍占名额，到时归还', async () => {
+    const tracker = trackCurrentResponse()
+    const gate = createFilterGate({ max: 1, currentResponse: tracker.current, abandonedHoldMs: HOLD_MS })
+    let arrived = (): void => undefined
+    const arrival = new Promise<void>((resolve) => (arrived = resolve))
+    const entered = new Promise<boolean>((resolve) => {
+      const server = createServer(async (_req, res) => {
+        const closed = new Promise((done) => res.once('close', done))
+        arrived()
+        await closed
+        resolve(gate.tryEnter())
+      })
+      servers.push(server)
       server.listen(0, '127.0.0.1', () => {
         const req = get({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, agent: false })
         req.on('error', () => undefined)
-        server.once('request', () => req.destroy())
+        void arrival.then(() => req.destroy())
       })
     })
-    const gate = createFilterGate({ max: 1, currentResponse: () => closedResponse, abandonedHoldMs: HOLD_MS })
-    expect(gate.tryEnter()).toBe(true)
+
+    expect(await entered).toBe(true)
     expect(gate.inFlight()).toBe(1)
     await vi.waitFor(() => expect(gate.inFlight()).toBe(0), { timeout: HOLD_MS * 10 })
+    tracker.stop()
   })
 })
