@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   CLASS_LIMITS,
+  DEFAULT_FILTER_CONCURRENCY,
   ENFORCED_CLASSES,
   LIMITER_MAX_KEYS,
   UNRESOLVED_ENGINE_LIMIT_FACTOR,
@@ -37,6 +38,15 @@ describe('readBotGuardConfig', () => {
     const cfg = readBotGuardConfig({ BOT_GUARD_ALLOW_IPS: '1.1.1.1, 2001:db8::1, nope' })
     expect([...cfg.allowIps].sort()).toEqual(['1.1.1.1', '2001:db8::1'])
     expect(readBotGuardConfig({}).allowIps.size).toBe(0)
+  })
+
+  it('筛选页并发上限：默认值、覆盖与非法回落', () => {
+    const cap = (v: string | undefined) =>
+      readBotGuardConfig({ BOT_GUARD_FILTER_CONCURRENCY: v }).filterConcurrency
+    expect(cap(undefined)).toBe(DEFAULT_FILTER_CONCURRENCY)
+    expect(cap('3')).toBe(3)
+    expect(cap(' 20 ')).toBe(20)
+    for (const bad of ['', '0', '-1', '1.5', 'x', '1001']) expect(cap(bad)).toBe(DEFAULT_FILTER_CONCURRENCY)
   })
 
   it('logKey 回落顺序', () => {

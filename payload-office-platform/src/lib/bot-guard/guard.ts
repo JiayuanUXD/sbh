@@ -1,9 +1,12 @@
+import { declaresOnlyNonChinese } from './accept-language'
 import {
   CLASS_LIMITS,
   ENFORCED_CLASSES,
+  FILTER_BUSY_RETRY_SECONDS,
   UNRESOLVED_ENGINE_LIMIT_FACTOR,
   type BotGuardConfig,
 } from './config'
+import type { FilterGate } from './filter-gate'
 import type { createLimiter, ClassLimits } from './limiter'
 import type { createGuardLogger, GuardDecisionKind, GuardLogEvent } from './log'
 import { classifyPath, type GuardClass } from './path-class'
@@ -13,7 +16,8 @@ import { resolveTrustedClientIp } from '../api/trusted-client-ip'
 
 /**
  * 守卫编排（纯逻辑，依赖全部注入）。顺序：
- * mode off → 分类 → 可信 IP → allowIps → 搜索引擎验真 → UA 规则 → 限速。
+ * mode off → 分类 → 可信 IP → allowIps → 搜索引擎验真 → UA 规则 →
+ * 筛选页专属规则（古董 Chrome、非中文浏览器）→ 单 IP 限速 → 筛选页并发上限。
  * 任何内部异常一律放行并记 guard_error——守卫绝不能让 proxy 抛出而全站 500。
  */
 export type GuardInput = Readonly<{
@@ -22,6 +26,7 @@ export type GuardInput = Readonly<{
   search?: string
   headers: Readonly<{
     userAgent: string | null
+    acceptLanguage: string | null
     xForwardedFor: string | null
     isPrefetch: boolean
   }>
@@ -37,6 +42,7 @@ export type GuardDeps = Readonly<{
   limiter: ReturnType<typeof createLimiter>
   verifyEngine: (ip: string, ua: string | null) => Promise<SearchEngineVerdict>
   logger: ReturnType<typeof createGuardLogger>
+  filterGate: Pick<FilterGate, 'tryEnter'>
 }>
 
 const ALLOW: GuardAction = { action: 'allow' }
@@ -164,12 +170,30 @@ export async function evaluateGuard(input: GuardInput, deps: GuardDeps): Promise
       return out.action
     }
 
+    // 现代 UA + 海量一次性 IP 的代理池，靠浏览器语言识别（见 accept-language.ts）。
+    // 代价：只装了外语的真实浏览器用不了筛选；无参页面照常打开。
+    if (!unresolvedEngine && cls === 'page-filter' && declaresOnlyNonChinese(input.headers.acceptLanguage)) {
+      const out = applyMode({ type: 'deny', rule: 'non-chinese-filter' }, { config, cls, ip, uaFamily })
+      safeRecord(out.event)
+      return out.action
+    }
+
     const base = CLASS_LIMITS[cls]
     const limits = unresolvedEngine ? scale(base, UNRESOLVED_ENGINE_LIMIT_FACTOR) : base
     const decision = limiter.check(`${ip}|${cls}`, limits)
     if (!decision.allowed) {
       const out = applyMode(
         { type: 'limit', rule: decision.window, retryAfterSeconds: decision.retryAfterSeconds },
+        { config, cls, ip, uaFamily },
+      )
+      safeRecord(out.event)
+      return out.action
+    }
+
+    // 必须放最后：前面已拦下的请求不能占名额
+    if (cls === 'page-filter' && !deps.filterGate.tryEnter()) {
+      const out = applyMode(
+        { type: 'limit', rule: 'filter-concurrency', retryAfterSeconds: FILTER_BUSY_RETRY_SECONDS },
         { config, cls, ip, uaFamily },
       )
       safeRecord(out.event)

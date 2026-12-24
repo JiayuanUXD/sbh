@@ -114,4 +114,23 @@ describe('runBotGuard：运行时单例', () => {
     })
     expect((await fresh(botReq))?.status).toBe(403)
   })
+
+  it('enforce：Accept-Language 接入守卫——英文浏览器筛选页 403，中文浏览器放行', async () => {
+    vi.stubEnv('BOT_GUARD_MODE', 'enforce')
+    vi.stubEnv('BOT_GUARD_TRUSTED_PROXY_HOPS', '1')
+    const { runBotGuard: fresh } = await import('../src/lib/bot-guard/runtime')
+    const browse = (path: string, language: string) =>
+      fresh(
+        new NextRequest(`https://shangban.cc${path}`, {
+          headers: {
+            'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36',
+            'x-forwarded-for': '203.0.113.20',
+            'accept-language': language,
+          },
+        }),
+      )
+    expect((await browse('/shanghai/buildings?areaMin=100', 'en-US,en;q=0.9'))?.status).toBe(403)
+    expect(await browse('/shanghai/buildings', 'en-US,en;q=0.9')).toBeNull()
+    expect(await browse('/shanghai/buildings?areaMin=100', 'zh-CN,zh;q=0.9')).toBeNull()
+  })
 })

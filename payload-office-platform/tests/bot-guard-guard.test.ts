@@ -18,6 +18,7 @@ function input(
     search: over.search,
     headers: {
       userAgent: over.userAgent === undefined ? BROWSER_UA : over.userAgent,
+      acceptLanguage: over.acceptLanguage === undefined ? 'zh-CN,zh;q=0.9' : over.acceptLanguage,
       xForwardedFor: over.xForwardedFor === undefined ? '198.51.100.9' : over.xForwardedFor,
       isPrefetch: over.isPrefetch ?? false,
     },
@@ -31,6 +32,7 @@ function make(over: {
   verdict?: SearchEngineVerdict | Error
   limiterCheck?: ReturnType<typeof createLimiter>['check']
   recordImpl?: (e: GuardLogEvent) => void
+  tryEnter?: () => boolean
 } = {}) {
   let t = 0
   const real = createLimiter({ now: () => t, maxKeys: 1000 })
@@ -45,18 +47,21 @@ function make(over: {
     if (over.recordImpl) over.recordImpl(e)
     events.push(e)
   })
+  const tryEnter = vi.fn(over.tryEnter ?? (() => true))
   const deps: GuardDeps = {
     config: {
       mode: over.mode ?? 'enforce',
       trustedProxyHops: over.hops === undefined ? 1 : over.hops,
       allowIps: new Set(over.allowIps ?? []),
       logKey: 'k',
+      filterConcurrency: 8,
     },
     limiter,
+    filterGate: { tryEnter },
     verifyEngine,
     logger: { record },
   }
-  return { deps, check, verifyEngine, record, events, advance: (ms: number) => (t += ms) }
+  return { deps, check, verifyEngine, record, events, tryEnter, advance: (ms: number) => (t += ms) }
 }
 
 describe('evaluateGuard 模式', () => {
@@ -341,29 +346,30 @@ describe('evaluateGuard + 真实 logger 集成', () => {
     })
     const limiter = createLimiter({ now: () => t, maxKeys: 100 })
     const deps: GuardDeps = {
-      config: { mode: 'enforce', trustedProxyHops: 1, allowIps: new Set(), logKey: 'k' },
+      config: { mode: 'enforce', trustedProxyHops: 1, allowIps: new Set(), logKey: 'k', filterConcurrency: 8 },
       limiter,
       verifyEngine: async () => ({ kind: 'none' }),
       logger,
+      filterGate: { tryEnter: () => true },
     }
     const rawIp = '203.0.113.9'
     const rawUa = '\u0000\u001b[31mpython-requests/2.0 ' + 'A'.repeat(10_000)
     const path = '/secret-path/abc'
     for (let i = 0; i < 3; i++) {
       await evaluateGuard(
-        { method: 'GET', pathname: `${path}${i}`, headers: { userAgent: rawUa, xForwardedFor: rawIp, isPrefetch: false } },
+        { method: 'GET', pathname: `${path}${i}`, headers: { userAgent: rawUa, acceptLanguage: null, xForwardedFor: rawIp, isPrefetch: false } },
         deps,
       )
     }
     await evaluateGuard(
-      { method: 'GET', pathname: path, headers: { userAgent: BROWSER_UA, xForwardedFor: 'bad:1', isPrefetch: false } },
+      { method: 'GET', pathname: path, headers: { userAgent: BROWSER_UA, acceptLanguage: null, xForwardedFor: 'bad:1', isPrefetch: false } },
       deps,
     )
     await evaluateGuard(input({ xForwardedFor: `192.0.2.1, ${rawIp}` }), deps)
     await evaluateGuard(input({ pathname: '/api/health' }), deps)
     t += 2000
     await evaluateGuard(
-      { method: 'GET', pathname: path, headers: { userAgent: BROWSER_UA, xForwardedFor: 'bad:1', isPrefetch: false } },
+      { method: 'GET', pathname: path, headers: { userAgent: BROWSER_UA, acceptLanguage: null, xForwardedFor: 'bad:1', isPrefetch: false } },
       deps,
     )
     expect(lines.length).toBeGreaterThan(1)
@@ -385,5 +391,92 @@ describe('evaluateGuard + 真实 logger 集成', () => {
     })
     expect(summary.xffChainLength).toEqual({ '0': 0, '1': 5, '2': 1, '3+': 0 })
     expect(lines.some((line) => JSON.parse(line).kind === 'ip_resolved')).toBe(false)
+  })
+})
+
+describe('evaluateGuard 筛选页语言规则（2026-12-24 故障）', () => {
+  const EN = 'en-US,en;q=0.9'
+  const filter = (over: Parameters<typeof input>[0] = {}) =>
+    input({ pathname: '/shanghai/buildings', search: '?areaMin=100&sort=area-asc', acceptLanguage: EN, ...over })
+
+  it('只声明非中文语言的浏览器访问筛选页 → 403', async () => {
+    const m = make()
+    expect(await evaluateGuard(filter(), m.deps)).toEqual({ action: 'deny', status: 403 })
+    expect(m.events.at(-1)).toMatchObject({ kind: 'denied', cls: 'page-filter', rule: 'non-chinese-filter' })
+  })
+
+  it('同一个浏览器访问不带筛选参数的页面照常放行', async () => {
+    const m = make()
+    expect(await evaluateGuard(filter({ search: '' }), m.deps)).toEqual({ action: 'allow' })
+    expect(await evaluateGuard(filter({ search: '?page=2' }), m.deps)).toEqual({ action: 'allow' })
+  })
+
+  it('中文浏览器与未声明语言的请求不受影响', async () => {
+    const m = make()
+    expect(await evaluateGuard(filter({ acceptLanguage: 'zh-CN,zh;q=0.9' }), m.deps)).toEqual({ action: 'allow' })
+    expect(await evaluateGuard(filter({ acceptLanguage: null }), m.deps)).toEqual({ action: 'allow' })
+  })
+
+  it('验真通过与验真未决的搜索引擎都不受影响', async () => {
+    for (const kind of ['verified', 'unresolved'] as const) {
+      const m = make({ verdict: { kind, engine: 'baidu' } })
+      expect(await evaluateGuard(filter({ userAgent: BAIDU_UA }), m.deps)).toEqual({ action: 'allow' })
+    }
+  })
+
+  it('冒充搜索引擎的照拦', async () => {
+    const m = make({ verdict: { kind: 'spoofed', engine: 'baidu' } })
+    expect(await evaluateGuard(filter({ userAgent: BAIDU_UA }), m.deps)).toEqual({ action: 'deny', status: 403 })
+  })
+
+  it('allowIps 不受影响；observe 只记 would_deny', async () => {
+    const allowed = make({ allowIps: ['198.51.100.9'] })
+    expect(await evaluateGuard(filter(), allowed.deps)).toEqual({ action: 'allow' })
+    const obs = make({ mode: 'observe' })
+    expect(await evaluateGuard(filter(), obs.deps)).toEqual({ action: 'allow' })
+    expect(obs.events.map((e) => e.rule)).toContain('non-chinese-filter')
+  })
+})
+
+describe('evaluateGuard 筛选页并发上限', () => {
+  const filter = (over: Parameters<typeof input>[0] = {}) =>
+    input({ pathname: '/shanghai/buildings', search: '?areaMin=100', ...over })
+
+  it('名额已满 → 429 且带重试时间', async () => {
+    const m = make({ tryEnter: () => false })
+    const out = await evaluateGuard(filter(), m.deps)
+    expect(out).toMatchObject({ action: 'limit', status: 429 })
+    expect((out as { retryAfterSeconds: number }).retryAfterSeconds).toBeGreaterThanOrEqual(1)
+    expect(m.events.at(-1)).toMatchObject({ kind: 'limited', cls: 'page-filter', rule: 'filter-concurrency' })
+  })
+
+  it('名额已满时其它页面不受影响，也不占名额', async () => {
+    const m = make({ tryEnter: () => false })
+    expect(await evaluateGuard(input(), m.deps)).toEqual({ action: 'allow' })
+    expect(await evaluateGuard(input({ pathname: '/sitemap.xml' }), m.deps)).toEqual({ action: 'allow' })
+    expect(m.tryEnter).not.toHaveBeenCalled()
+  })
+
+  it('已被语言规则或单 IP 限速拦下的请求不占名额', async () => {
+    const m = make()
+    await evaluateGuard(filter({ acceptLanguage: 'en-US' }), m.deps)
+    expect(m.tryEnter).not.toHaveBeenCalled()
+    const burst = CLASS_LIMITS['page-filter'].burst
+    for (let i = 0; i < burst + 3; i++) await evaluateGuard(filter(), m.deps)
+    expect(m.tryEnter).toHaveBeenCalledTimes(burst)
+  })
+
+  it('验真通过的搜索引擎不受上限影响', async () => {
+    const m = make({ tryEnter: () => false, verdict: { kind: 'verified', engine: 'baidu' } })
+    expect(await evaluateGuard(filter({ userAgent: BAIDU_UA }), m.deps)).toEqual({ action: 'allow' })
+  })
+
+  it('observe 只记 would_limit；闸内部抛错按放行处理', async () => {
+    const obs = make({ mode: 'observe', tryEnter: () => false })
+    expect(await evaluateGuard(filter(), obs.deps)).toEqual({ action: 'allow' })
+    expect(obs.events.at(-1)).toMatchObject({ kind: 'would_limit', rule: 'filter-concurrency' })
+    const broken = make({ tryEnter: () => { throw new Error('boom') } })
+    expect(await evaluateGuard(filter(), broken.deps)).toEqual({ action: 'allow' })
+    expect(broken.events.at(-1)).toMatchObject({ kind: 'guard_error' })
   })
 })

@@ -2,7 +2,8 @@ import { createHmac } from 'node:crypto'
 
 import { NextResponse, type NextRequest } from 'next/server'
 
-import { LIMITER_MAX_KEYS, readBotGuardConfig } from './config'
+import { FILTER_ABANDONED_HOLD_MS, LIMITER_MAX_KEYS, readBotGuardConfig } from './config'
+import { createFilterGate, trackCurrentResponse } from './filter-gate'
 import { evaluateGuard, type GuardAction, type GuardDeps } from './guard'
 import { createLimiter } from './limiter'
 import { createGuardLogger } from './log'
@@ -18,7 +19,8 @@ const SUMMARY_INTERVAL_MS = 5 * 60_000
 const DNS_TIMEOUT_MS = 1000
 
 const BLOCK_BODY_403 = '访问被拒绝。'
-const BLOCK_BODY_429 = '请求过于频繁，请稍后再试。'
+// 单 IP 限速与全站并发上限共用，措辞不能断言是访客自己请求太多
+const BLOCK_BODY_429 = '当前访问较多，请稍后再试。'
 
 /** 处置 → 响应；allow 返回 null。正文刻意简短且不含规则名，避免给爬虫调参线索。 */
 export function toBlockResponse(action: GuardAction): NextResponse | null {
@@ -58,6 +60,11 @@ function getDeps(): GuardDeps | null {
         hashIp: makeHashIp(config.logKey),
         summaryIntervalMs: SUMMARY_INTERVAL_MS,
       }),
+      filterGate: createFilterGate({
+        max: config.filterConcurrency,
+        currentResponse: trackCurrentResponse().current,
+        abandonedHoldMs: FILTER_ABANDONED_HOLD_MS,
+      }),
     }
   } catch {
     singleton = null
@@ -78,6 +85,7 @@ export async function runBotGuard(request: NextRequest): Promise<NextResponse | 
         search: request.nextUrl.search,
         headers: {
           userAgent: headers.get('user-agent'),
+          acceptLanguage: headers.get('accept-language'),
           xForwardedFor: headers.get('x-forwarded-for'),
           isPrefetch: readIsPrefetch((h) => headers.get(h)),
         },
