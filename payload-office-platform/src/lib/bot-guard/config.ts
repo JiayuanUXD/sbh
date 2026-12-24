@@ -10,6 +10,8 @@ export type BotGuardConfig = Readonly<{
   trustedProxyHops: number | null
   allowIps: ReadonlySet<string>
   logKey: string
+  /** 每实例同时处理的筛选页上限。 */
+  filterConcurrency: number
 }>
 
 /**
@@ -49,6 +51,22 @@ export const LIMITER_MAX_KEYS = 50_000
 /** 搜索引擎验真「未决」时的阈值放大倍数。 */
 export const UNRESOLVED_ENGINE_LIMIT_FACTOR = 10
 
+/**
+ * 每实例同时处理的筛选页上限，可用 BOT_GUARD_FILTER_CONCURRENCY 覆盖。
+ * 生产为 1 核、V8 堆约 1GB：Node 单线程渲染，放更多进来不会更快，只会一起占内存排队。
+ */
+export const DEFAULT_FILTER_CONCURRENCY = 8
+const MAX_FILTER_CONCURRENCY = 1000
+
+/**
+ * 客户端提前断开后，名额继续占用的时长。服务端的查询与渲染不会随断开取消，
+ * 取值须盖住一次冷筛选页的处理耗时。
+ */
+export const FILTER_ABANDONED_HOLD_MS = 10_000
+
+/** 名额已满时建议客户端的重试间隔（秒）。 */
+export const FILTER_BUSY_RETRY_SECONDS = 5
+
 function parseMode(raw: string | undefined, fallback: BotGuardMode): BotGuardMode {
   return raw === 'off' || raw === 'observe' || raw === 'enforce' ? raw : fallback
 }
@@ -57,6 +75,12 @@ function parseHops(raw: string | undefined): number | null {
   if (raw === undefined || !/^\d+$/.test(raw.trim())) return null
   const n = Number(raw.trim())
   return n >= 1 && n <= 5 ? n : null
+}
+
+function parseFilterConcurrency(raw: string | undefined): number {
+  if (raw === undefined || !/^\d+$/.test(raw.trim())) return DEFAULT_FILTER_CONCURRENCY
+  const n = Number(raw.trim())
+  return n >= 1 && n <= MAX_FILTER_CONCURRENCY ? n : DEFAULT_FILTER_CONCURRENCY
 }
 
 function parseIps(raw: string | undefined): ReadonlySet<string> {
@@ -78,5 +102,6 @@ export function readBotGuardConfig(
     trustedProxyHops: parseHops(env.BOT_GUARD_TRUSTED_PROXY_HOPS),
     allowIps: parseIps(env.BOT_GUARD_ALLOW_IPS),
     logKey: env.BOT_GUARD_LOG_KEY || env.PAYLOAD_SECRET || '',
+    filterConcurrency: parseFilterConcurrency(env.BOT_GUARD_FILTER_CONCURRENCY),
   }
 }
