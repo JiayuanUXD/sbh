@@ -13,6 +13,7 @@ import { protectMerchantStop } from '@/domain/supply/merchant-stop-guard'
 import { enqueueMerchantStopCascade } from '@/domain/supply/merchant-stop-listings'
 import { assertTransactionIntact } from '@/domain/shared/transaction-safety'
 import { createMenuAccess } from '@/domain/auth/access'
+import { isStaffRequest } from '@/domain/member/member-access'
 
 /** 从固定枚举生成 select options，保持类型与标签单一真源 */
 const TYPE_OPTIONS = MERCHANT_TYPES.map((value) => ({
@@ -108,8 +109,8 @@ export const Merchants: CollectionConfig = {
     defaultColumns: ['name', 'type', 'status', 'qualificationStatus', 'qualificationExpiresAt'],
   },
   access: {
-    // 读侧维持公开：C 端楼盘/房源详情要展示商户信息。
-    read: () => true,
+    // OPT-130：只有后台账号可读。C 端走 Local API，不经过这里。
+    read: ({ req }) => isStaffRequest(req),
     create: canManageMerchant,
     update: canManageMerchant,
     /**

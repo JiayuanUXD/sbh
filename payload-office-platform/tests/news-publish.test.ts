@@ -4,7 +4,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { parseArticleFile } from '../scripts/lib/article-content'
-import { executePublish, preparePublish, type Fetch } from '../scripts/lib/news-publish'
+import { authenticate, executePublish, preparePublish, readBotCredentials, type Fetch } from '../scripts/lib/news-publish'
 
 const BASE = 'https://example.test'
 
@@ -57,7 +57,10 @@ function fakeBackend(
       const slug = u.searchParams.get('where[slug][equals]')
       return reply({ docs: slug === 'lujiazui' ? [{ id: 12 }] : [] })
     }
-    if (u.pathname === '/api/buildings') return reply({ docs: [{ id: 248 }] })
+    if (u.pathname === '/api/buildings') {
+      // 与线上一致：楼盘接口匿名 403（OPT-130）
+      return headers.authorization ? reply({ docs: [{ id: 248 }] }) : reply({ errors: [{ message: '您无权执行此操作。' }] }, 403)
+    }
     if (u.pathname === '/api/users/login') {
       loginCount += 1
       return reply({ token: `tkn-${loginCount}` })
@@ -112,7 +115,7 @@ function fakeBackend(
 const now = new Date('2026-10-22T08:00:00.000Z')
 
 describe('preparePublish：只读准备', () => {
-  it('解析关联、确认 slug 未占用、初稿请求体恒为 draft；不登录、不写', async () => {
+  it('解析关联、确认 slug 未占用、初稿请求体恒为 draft；不写', async () => {
     const { calls, fetchImpl } = fakeBackend()
     const plan = await preparePublish({
       article: article('relatedDistricts: lujiazui\nrelatedBuildings: qian-tan-zhong-xin-248'),
@@ -121,6 +124,7 @@ describe('preparePublish：只读准备', () => {
       baseUrl: BASE,
       fetchImpl,
       now,
+      token: 'tkn-0',
     })
     expect(plan.status).toBe('published')
     expect(plan.publishedAt).toBe(now.toISOString())
@@ -130,6 +134,22 @@ describe('preparePublish：只读准备', () => {
     expect(plan.data).not.toHaveProperty('publishedAt')
     expect(calls.every((c) => c.method === 'GET')).toBe(true)
     expect(calls.find((c) => c.url.includes('/api/locations'))?.url).toContain('where%5Btype%5D%5Bin%5D=district%2Cbusiness_area')
+  })
+
+  it('token 带给楼盘与文章查询', async () => {
+    const { calls, fetchImpl } = fakeBackend()
+    await preparePublish({ article: article('relatedBuildings: qian-tan-zhong-xin-248'), cover: null, status: 'draft', baseUrl: BASE, fetchImpl, now, token: 'tkn-0' })
+    for (const p of ['/api/buildings', '/api/articles']) {
+      expect(calls.find((c) => c.url.includes(p))?.headers.authorization).toBe('JWT tkn-0')
+    }
+  })
+
+  it('关联了楼盘却没登录：报错点名要哪两个环境变量，且不发请求', async () => {
+    const { calls, fetchImpl } = fakeBackend()
+    await expect(
+      preparePublish({ article: article('relatedBuildings: qian-tan-zhong-xin-248'), cover: null, status: 'draft', baseUrl: BASE, fetchImpl, now }),
+    ).rejects.toThrow('SBH_BOT_EMAIL')
+    expect(calls.some((c) => c.url.includes('/api/buildings'))).toBe(false)
   })
 
   it('同 slug 已存在就停下，不覆盖', async () => {
@@ -142,6 +162,20 @@ describe('preparePublish：只读准备', () => {
     await expect(
       preparePublish({ article: article('relatedDistricts: nowhere'), cover: null, status: 'draft', baseUrl: BASE, fetchImpl, now }),
     ).rejects.toThrow('nowhere')
+  })
+})
+
+describe('专用账号登录', () => {
+  it('两个环境变量都没设 → null；只设一个 → 报错', () => {
+    expect(readBotCredentials({})).toBeNull()
+    expect(readBotCredentials({ SBH_BOT_EMAIL: 'a@example.test', SBH_BOT_PASSWORD: 'pw' })).toEqual({ email: 'a@example.test', password: 'pw' })
+    expect(() => readBotCredentials({ SBH_BOT_EMAIL: 'a@example.test' })).toThrow('只设了一个')
+  })
+
+  it('登录后校验会话，会话无效就停下', async () => {
+    const creds = { email: 'bot@example.test', password: 'pw' }
+    expect(await authenticate(BASE, fakeBackend().fetchImpl, creds)).toBe('tkn-1')
+    await expect(authenticate(BASE, fakeBackend({ meNull: true }).fetchImpl, creds)).rejects.toThrow('/api/users/me')
   })
 })
 

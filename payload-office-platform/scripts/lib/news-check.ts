@@ -13,7 +13,7 @@ import fs from 'node:fs'
 import { articleLinks, articleTexts, lintArticle, lintCover, resolveRelated, type ArticleFile } from './article-content'
 import { checkDailyEditorialRules, checkDistrictAttribution, checkSegmentMembers, parseNewsFacts } from './news-facts'
 import { checkNumbers, freshnessProblem, parseNumbersFile } from './news-numbers'
-import { publicSlugLookup, type Fetch } from './news-publish'
+import { restSlugLookup, type Fetch } from './news-publish'
 
 export type CheckReport = Readonly<{
   problems: string[]
@@ -38,8 +38,8 @@ export async function runArticleChecks(input: Readonly<{
   requireFacts?: boolean
   /** 城市 slug，用于日更编辑规则与落地页校验（默认取 remote.citySlug 或 'shanghai'） */
   citySlug?: string
-  /** null = 跳过线上核对（离线时用；发布前不要跳） */
-  remote: Readonly<{ baseUrl: string; fetchImpl: Fetch; citySlug: string }> | null
+  /** null = 跳过线上核对（离线时用；发布前不要跳）。token：文章关联了楼盘时必须有 */
+  remote: Readonly<{ baseUrl: string; fetchImpl: Fetch; citySlug: string; token?: string }> | null
 }>): Promise<CheckReport> {
   const { article } = input
   const citySlug = input.citySlug ?? input.remote?.citySlug ?? 'shanghai'
@@ -81,7 +81,7 @@ export async function runArticleChecks(input: Readonly<{
   const remote = input.remote
   if (remote) {
     try {
-      await resolveRelated(article, publicSlugLookup(remote.baseUrl, remote.fetchImpl))
+      await resolveRelated(article, restSlugLookup(remote.baseUrl, remote.fetchImpl, remote.token))
     } catch (error) {
       problems.push(error instanceof Error ? error.message : String(error))
     }

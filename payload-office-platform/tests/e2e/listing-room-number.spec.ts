@@ -196,56 +196,22 @@ test.describe('房源房间号', () => {
   })
 
   /**
-   * 匿名侧必须用**匿名本来就读得到的**房源做夹具。
-   *
-   * 早先这里用的是本用例新建的房源，而新建房源不满足有效供给谓词，匿名请求走的是
-   * 403/404 分支——那条分支下**即使把 `roomNumber.access.read` 整个删掉，用例照样绿**，
-   * 等于没有验证任何东西（Codex review 指出）。
-   *
-   * 改法：先以匿名身份列出有效供给，拿一条真能读到的房源，给它挂上房间号，
-   * 再用匿名读同一条——这次 200 是必须的，断言"200 且响应里没有 roomNumber 这个键"
-   * 才真正锁住字段级权限。用完把房间号还原，不给夹具留残留。
+   * OPT-130：供给类接口对匿名整体关闭，房间号随之读不到。
+   * 用带登录态确认过存在的房源做夹具，避免「房源不存在」造成假绿。
    */
-  test('字段级权限：匿名读已发布房源，响应里没有 roomNumber 这个键', async ({
-    page,
-    browser,
-  }) => {
+  test('匿名读不到房源接口：列表与单条都被拒', async ({ page, browser }) => {
     const request = await login(page)
+    const id = readFirstDocId(await (await request.get('/api/listings?limit=1&depth=0')).json())
+    expect(id, '夹具里至少要有一条房源').not.toBeNull()
+
     const anonCtx = await browser.newContext()
-
-    // 匿名列表返回的就是有效供给，天然满足 Listings.access.read 的公开谓词
-    const anonList = await anonCtx.request.get('/api/listings?limit=1&depth=0')
-    expect(anonList.status(), '匿名应能列出有效供给').toBe(200)
-    const publishedId = readFirstDocId(await anonList.json())
-    test.skip(publishedId === null, '库里没有匿名可读的房源，字段级权限用例不适用')
-
-    const room = `E2E-ACL-${Date.now().toString(36)}`
     try {
-      const patch = await request.patch(`/api/listings/${publishedId}?depth=0`, {
-        data: { roomNumber: room },
-        failOnStatusCode: false,
-      })
-      expect(patch.status(), '给已发布房源挂房间号应成功').toBe(200)
-
-      // 带登录态读得到（对照组，确认房间号确实写进去了）
-      const authed = await request.get(`/api/listings/${publishedId}?depth=0`)
-      expect(authed.status()).toBe(200)
-      expect(await authed.json(), '后台读得到刚挂上的房间号').toMatchObject({ roomNumber: room })
-
-      // 匿名读：这次必须是 200，否则夹具选错了，用例会退化成"什么都没验"
-      const anon = await anonCtx.request.get(`/api/listings/${publishedId}?depth=0`)
-      expect(anon.status(), '该房源匿名本来就该读得到').toBe(200)
-      const body = await anon.json()
-      expect(
-        Object.prototype.hasOwnProperty.call(body, 'roomNumber'),
-        '匿名响应里不该出现 roomNumber 这个键',
-      ).toBe(false)
+      for (const path of ['/api/listings?limit=1&depth=0', `/api/listings/${id}?depth=0`]) {
+        const anon = await anonCtx.request.get(path)
+        expect(anon.status(), path).toBe(403)
+        expect(await anon.text()).not.toContain('roomNumber')
+      }
     } finally {
-      // 还原夹具：断言失败也要还原，否则残留的房间号会挡住后续跑批
-      await request.patch(`/api/listings/${publishedId}?depth=0`, {
-        data: { roomNumber: null },
-        failOnStatusCode: false,
-      })
       await anonCtx.close()
     }
   })

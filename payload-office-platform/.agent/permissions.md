@@ -58,13 +58,20 @@ access: { read: ({ req }) => Boolean(req.user) }
 
 写法：集合级 `read` 返回 `true`（管理者）或 Where（其余人），Where 是**前台同一份可见性判据**：
 
-- `Listings` / `Buildings`（OPT-104）：`isStaffRequest(req) ? true : <有效供给 Where>`。
 - `Articles`：`createArticleReadAccess(canManageArticle)`（`domain/public-catalog/article-read-access.ts`）——
   与写侧**同一道门**，持资讯菜单码者全读，其余只读「已发布且 `deletedAt` 不存在」。
   启用 `trash` 的集合，Where 里必须带 `deletedAt: { exists: false }`，否则 `?trash=true` 绕得过去。
 
 依赖这类集合「匿名读得到草稿」的脚本会被一并收紧：`news:publish` 的 slug 占用检查与草稿读回改为带专用账号 token。
 守卫：`tests/articles-read-access.test.ts`（调 access 函数）+ `tests/articles-read-access-postgres.test.ts`（穿过 REST / GraphQL 处理器）。
+
+### 供给类集合：匿名整体不可读（OPT-130）
+
+`Listings` / `Buildings` / `Merchants` / `Brokers` 的 `access.read` 是 `isStaffRequest(req)`，匿名与会员一律 403。
+不要改成返回 Where 的「收窄」写法：那仍是可读，只是行少一点。
+前台与小程序走 Local API，不受影响。**别为了让某个脚本方便改回来**——脚本用专用后台账号登录
+（`scripts/lib/news-publish.ts` 的 `readBotCredentials` / `authenticate`）。
+守卫：`tests/supply-read-access.test.ts` + `tests/supply-read-access-postgres.test.ts`。
 
 ## 高风险操作
 

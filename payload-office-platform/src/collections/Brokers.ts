@@ -5,6 +5,7 @@ import { EMPLOYMENT_STATUS_LABELS, EMPLOYMENT_STATUSES } from '@/domain/auth/org
 import { protectBroker } from '@/domain/auth/broker-protect'
 import { protectBrokerStop } from '@/domain/auth/broker-stop-guard'
 import { createCollectionAccess } from '@/domain/auth/access'
+import { isStaffRequest } from '@/domain/member/member-access'
 
 const STATUS_OPTIONS = EMPLOYMENT_STATUSES.map((value) => ({
   label: EMPLOYMENT_STATUS_LABELS[value],
@@ -35,8 +36,8 @@ export const Brokers: CollectionConfig = {
     defaultColumns: ['displayName', 'user', 'team', 'employmentStatus'],
   },
   access: {
-    // 读侧维持公开：C 端房源详情要展示负责经纪人。
-    read: () => true,
+    // OPT-130：只有后台账号可读。C 端走 Local API，不经过这里。
+    read: ({ req }) => isStaffRequest(req),
     create: createCollectionAccess({ create: 'broker:manage' }).create,
     update: createCollectionAccess({ update: 'broker:manage' }).update,
     /**

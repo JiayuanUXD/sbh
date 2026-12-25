@@ -4,15 +4,17 @@
 
 | 步骤 | 命令 | 需要什么 |
 | --- | --- | --- |
-| 取数 + 对账 + 快照 | `pnpm news:data --out=<目录> --archive=<快照目录>` | 什么都不要（只读公开接口，约 2–4 分钟） |
-| 发布前检查 | `pnpm news:check --slug=<slug> --numbers=<numbers.json> --require-facts` | 什么都不要（只读） |
-| 两阶段安全发布 | `pnpm news:publish --slug=<slug> --numbers=<numbers.json> --require-facts [--status=draft\|published]` | 专用后台账号的 `SBH_BOT_EMAIL` / `SBH_BOT_PASSWORD` |
+| 取数 + 对账 + 快照 | `pnpm news:data --out=<目录> --archive=<快照目录>` | 专用后台账号（只读，约 2–4 分钟） |
+| 发布前检查 | `pnpm news:check --slug=<slug> --numbers=<numbers.json> --require-facts` | 文章关联了楼盘时要专用后台账号（只读） |
+| 两阶段安全发布 | `pnpm news:publish --slug=<slug> --numbers=<numbers.json> --require-facts [--status=draft\|published]` | 专用后台账号 |
+
+专用后台账号 = 环境变量 `SBH_BOT_EMAIL` / `SBH_BOT_PASSWORD`。OPT-130 起房源、楼盘接口不对匿名开放，取数和查楼盘都要先登录。
 
 本机 node 有时会被以 x64 拉起、报缺 `darwin-x64` 绑定，命令前加 `arch -arm64`。
 
 ## 一篇文章怎么走
 
-1. **取数**：`news:data` 拉在租房源，并优先与 `GET /api/public/effective-supply` 的权威有效供给 ID 集求交（自动排除商户服务城市不匹配、生效举报暂停等匿名 REST 表达不了的房源，并把剔除 ID 记入 `reconcile.json`；接口未部署时自动回退匿名 REST 模式），再算全市 / 行政区 / 商圈的分位数，并与前台列表页和落地页逐项对账。**对不上退出码 1，这批数字不能用**。`--archive` 每天存一份快照，月报做环比靠它。
+1. **取数**：`news:data` 拉在租房源，并优先与 `GET /api/public/effective-supply` 的权威有效供给 ID 集求交（自动排除商户服务城市不匹配、生效举报暂停等 REST 条件表达不了的房源，并把剔除 ID 记入 `reconcile.json`；接口未部署时自动回退 REST 模式），再算全市 / 行政区 / 商圈的分位数，并与前台列表页和落地页逐项对账。**对不上退出码 1，这批数字不能用**。`--archive` 每天存一份快照，月报做环比靠它。
 2. **分析**：针对选题写分析脚本，读 `<out>/listings.json` 等原始数据，产出本篇的 `numbers.json`。文章要用的派生数（百分比、差值、月租估算、几个区合计）都在脚本里算好写进去，正文里不心算；并在 `facts` 字段写入 `nodeDistricts` 与 `segments` 供事实核对。
 3. **写稿**：`content/articles/<slug>.md` + `content/articles/covers/<slug>.jpg`，基础格式与规则见 `scripts/lib/article-content.ts`，日更扩展规则（字数上限 1800、seoTitle 含城市名、行政区归属逐句核对、站内链接前缀、末尾声明三要素）见 `scripts/lib/news-facts.ts`。关联商圈 / 楼盘写在 frontmatter：
 
@@ -22,7 +24,7 @@
    ```
 
 4. **检查**：`news:check` 跑内容规则、封面规格、日更编辑与链接红线、数字核对、行政区归属与区段成员事实核对、关联是否存在、站内链接是否 200。有问题退出码 1。
-5. **两阶段发布**：`news:publish` 先把第 4 步全部重跑一遍，不通过不发；然后登录并校验 `/api/users/me` → 上传封面（`usage=article`，防打水印）→ **先以 `draft` 创建并读回核验** → 若目标为 `published` 再仅 `PATCH { status: 'published', publishedAt }`（遇到会话失效自动重登重试一次）→ 验收详情页 / 封面 / `/news` 列表 / 关联落地页 / API 读回。**任一验收项失败自动 `PATCH` 回 `draft` 止损**。**只新建不覆盖**，同 slug 已存在（含回收站）直接停下。`--dry-run` 只做检查和只读准备。
+5. **两阶段发布**：`news:publish` 先把第 4 步全部重跑一遍，不通过不发；然后登录并校验 `/api/users/me` → 上传封面（`usage=article`，防打水印）→ **先以 `draft` 创建并读回核验** → 若目标为 `published` 再仅 `PATCH { status: 'published', publishedAt }`（遇到会话失效自动重登重试一次）→ 验收详情页 / 封面 / `/news` 列表 / 关联落地页 / API 读回。**任一验收项失败自动 `PATCH` 回 `draft` 止损**。**只新建不覆盖**，同 slug 已存在（含回收站）直接停下。`--dry-run` 只做检查和只读准备（同样要登录）。
 
 已经在库里的文章要改，走后台；要从 Markdown 整篇覆盖，用有数据库权限的 `scripts/import-articles.ts --execute --only=<slug>`（不带 `--only` 会动到目录里所有文章）。
 
