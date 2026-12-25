@@ -487,16 +487,9 @@ describe('详情页 description 模板（把真实事实写进摘要，不堆关
   })
 
   it('房源：楼层、工位数按有无追加；没填面积就不写面积；工位数是前台「工位估算」，写「约」', () => {
-    const listing = makeListing({ listingType: 'coworking', area: null, floor: '12', seats: 42 })
+    const listing = makeListing({ listingType: 'coworking', area: null, floor: '中层', seats: 42 })
     expect(buildListingMetadata(listing, ORIGIN).description)
-      .toBe('上海静安区静安中心共享办公出租，租金 8.5 元/㎡/天，拎包入住，12 层，约 42 个工位。')
-  })
-
-  it('房源：楼层不是数字开头（如「高区」）时原样写，不加「层」', () => {
-    expect(buildListingMetadata(makeListing({ floor: '高区' }), ORIGIN).description)
-      .toBe('上海静安区静安中心 101㎡办公室出租，租金 8.5 元/㎡/天，拎包入住，高区。')
-    expect(buildListingMetadata(makeListing({ floor: '9-12' }), ORIGIN).description)
-      .toContain('，9-12 层。')
+      .toBe('上海静安区静安中心共享办公出租，租金 8.5 元/㎡/天，拎包入住，中层，约 42 个工位。')
   })
 
   it('房源：出售房源写「出售」与「售价」；无价格写「价格面议」', () => {

@@ -239,7 +239,7 @@ export type ListingCardViewModel = Readonly<PublicCityIdentity & {
   title: string
   price: PriceViewModel | null
   area: number | null
-  /** 楼层（文本，如「9」「9-12」），历史房源可能未填写。 */
+  /** 楼层档位（「低层」「中层」「独栋」…）。绝不是精确楼层，见 public-floor.ts；给不出档位时为 null。 */
   floor: string | null
   /** 建议工位数，仅联合办公类房源常用；历史房源 / 非工位计价房源可能为 null。 */
   seats: number | null
