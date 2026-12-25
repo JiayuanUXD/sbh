@@ -647,7 +647,7 @@ export default function BuildingSupplyBrowser({
                   // 出售组的「状态」列本身就是装修状态（见 buildStatusCell），
                   // 副行再写一遍就是同一事实占两个位置，副行只留楼层。
                   const sub = [
-                    listing.floor ? `${listing.floor} 层` : null,
+                    listing.floor,
                     activeGroupKey === 'sale'
                       ? null
                       : listing.decorationStatus

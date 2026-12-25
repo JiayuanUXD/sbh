@@ -1,9 +1,9 @@
 /**
- * 资讯日更取数：公开 REST 拉在租房源 → 快照 → 与前台逐项对账（OPT-124）。
+ * 资讯日更取数：REST 拉在租房源 → 快照 → 与前台逐项对账（OPT-124）。
  *
- * 只读，不需要任何凭据，约 3–4 分钟：
+ * 只读，约 3–4 分钟。房源 / 楼盘接口只对后台账号开放（OPT-130），要用专用账号登录；--reuse 且数据齐全时不需要：
  *
- *   pnpm news:data --out=<目录> [--archive=<快照归档目录>] [--city=shanghai] [--base-url=https://shangban.cc] [--reuse]
+ *   SBH_BOT_EMAIL=… SBH_BOT_PASSWORD=… pnpm news:data --out=<目录> [--archive=<快照归档目录>] [--city=shanghai] [--base-url=https://shangban.cc] [--reuse]
  *
  * 输出到 <out>：
  *   - locations.json / buildings.json / listings.json：原始数据（listings 已按城市过滤），给本篇的分析脚本用
@@ -19,8 +19,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { BOT_CREDENTIALS_HINT, authenticate, readBotCredentials } from '../lib/news-publish'
 import {
   BUILDING_FIELDS,
+  BUILDING_SUPPLY_FILTER,
   LISTING_FIELDS,
   LISTING_SUPPLY_FILTER,
   LOCATION_FIELDS,
@@ -52,11 +54,13 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 // biome-ignore lint/suspicious/noConsole: CLI script
 const log = (...args: unknown[]) => console.log('[news:data]', ...args)
 
-async function fetchWithRetry(url: string): Promise<Response> {
+async function fetchWithRetry(url: string, token?: string): Promise<Response> {
   let lastError: unknown
   for (let attempt = 1; attempt <= 4; attempt += 1) {
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } })
+      const res = await fetch(url, {
+        headers: { 'User-Agent': USER_AGENT, ...(token ? { Authorization: `JWT ${token}` } : {}) },
+      })
       if (res.ok || res.status === 404) return res
       lastError = new Error(`HTTP ${res.status}`)
     } catch (error) {
@@ -67,12 +71,12 @@ async function fetchWithRetry(url: string): Promise<Response> {
   throw new Error(`请求失败：${url}（${lastError instanceof Error ? lastError.message : String(lastError)}）`)
 }
 
-async function fetchAll<T>(baseUrl: string, collection: string, fields: readonly string[], where: Readonly<Record<string, string>>): Promise<T[]> {
+async function fetchAll<T>(baseUrl: string, collection: string, fields: readonly string[], where: Readonly<Record<string, string>>, token: string): Promise<T[]> {
   const docs: T[] = []
   for (let page = 1; ; page += 1) {
     const params = new URLSearchParams({ ...where, limit: String(PAGE_SIZE), page: String(page), depth: '0' })
     for (const f of fields) params.set(`select[${f}]`, 'true')
-    const res = await fetchWithRetry(`${baseUrl}/api/${collection}?${params.toString()}`)
+    const res = await fetchWithRetry(`${baseUrl}/api/${collection}?${params.toString()}`, token)
     const body: unknown = await res.json()
     const b = body as { docs?: unknown; hasNextPage?: unknown; totalPages?: unknown }
     if (!Array.isArray(b.docs)) throw new Error(`/api/${collection} 返回结构不对（没有 docs）`)
@@ -118,15 +122,18 @@ async function main() {
     asOf = fs.statSync(file('listings.json')).mtime.toISOString()
     log(`--reuse：沿用 ${out} 里的原始数据（取数时刻 ${asOf}）`)
   } else {
-    locations = await fetchAll<RawLocation>(baseUrl, 'locations', LOCATION_FIELDS, {})
-    buildings = await fetchAll<RawBuilding>(baseUrl, 'buildings', BUILDING_FIELDS, { 'where[status][equals]': 'published' })
-    const allListings = await fetchAll<RawListing>(baseUrl, 'listings', LISTING_FIELDS, LISTING_SUPPLY_FILTER)
+    const credentials = readBotCredentials(process.env)
+    if (!credentials) throw new Error(`取数需要登录：${BOT_CREDENTIALS_HINT}`)
+    const token = await authenticate(baseUrl, fetch, credentials)
+    locations = await fetchAll<RawLocation>(baseUrl, 'locations', LOCATION_FIELDS, {}, token)
+    buildings = await fetchAll<RawBuilding>(baseUrl, 'buildings', BUILDING_FIELDS, BUILDING_SUPPLY_FILTER, token)
+    const allListings = await fetchAll<RawListing>(baseUrl, 'listings', LISTING_FIELDS, LISTING_SUPPLY_FILTER, token)
     asOf = new Date().toISOString()
     const cityLoc = locations.find((l) => l.type === 'city' && l.slug === city)
     if (!cityLoc) throw new Error(`locations 里没有 slug=${city} 的城市`)
     listings = listingsInCity(allListings, new Map(buildings.map((b) => [b.id, b])), cityLoc.id)
 
-    // 优先向同口径有效供给只读接口对齐（排除商户服务城市不匹配 / 举报暂停等匿名 REST 表达不了的房源）
+    // 优先向同口径有效供给只读接口对齐（排除商户服务城市不匹配 / 举报暂停等 REST 条件表达不了的房源）
     const effectiveRes = await fetchWithRetry(
       `${baseUrl}/api/public/effective-supply?city=${encodeURIComponent(city)}&businessType=lease`,
     )
@@ -143,12 +150,12 @@ async function main() {
         missingFromRestIds: filtered.missingFromRestIds,
       }
       log(
-        `有效供给接口命中（${effective.total} 条）：剔除匿名 REST 多余房源 ${filtered.excludedIds.length} 条`
+        `有效供给接口命中（${effective.total} 条）：剔除 REST 多余房源 ${filtered.excludedIds.length} 条`
           + (filtered.excludedIds.length > 0 ? `（ids: ${filtered.excludedIds.slice(0, 20).join(', ')}）` : '')
           + (filtered.missingFromRestIds.length > 0 ? `；REST 漏拉 ${filtered.missingFromRestIds.length} 条` : ''),
       )
     } else {
-      log(`有效供给接口返回 ${effectiveRes.status}（尚未部署或不可用），回退至匿名 REST + 前台页面对账模式`)
+      log(`有效供给接口返回 ${effectiveRes.status}（尚未部署或不可用），回退至 REST + 前台页面对账模式`)
     }
 
     fs.writeFileSync(file('locations.json'), JSON.stringify(locations))

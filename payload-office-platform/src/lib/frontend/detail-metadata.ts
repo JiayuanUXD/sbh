@@ -152,13 +152,6 @@ function joinDescription(parts: ReadonlyArray<string | null | undefined>): strin
   return text
 }
 
-/** 楼层文本如「9」「9-12」补「层」；「高区」这类非数字开头的原样写。 */
-function floorText(floor: string | null): string | null {
-  const text = floor?.trim()
-  if (!text) return null
-  return /^\d/.test(text) ? `${text} 层` : text
-}
-
 /**
  * 房源页 description：把用户会搜的真实事实按优先级排好——
  * 「地域 + 楼盘 + 面积 + 品类出租」→ 租金 / 售价 → 装修 → 楼层 → 工位数。
@@ -181,7 +174,7 @@ export function buildListingSeoDescription(listing: ListingDetailViewModel): str
   const decoration = listing.decorationStatus ? DECORATION_STATUS_LABELS[listing.decorationStatus] : null
   // 前台把它叫「工位估算」（非联合办公房源里是估算值），所以写「约」，不当成确定事实。
   const seats = listing.seats != null && listing.seats > 0 ? `约 ${listing.seats} 个工位` : null
-  return `${joinDescription([head, price, decoration, floorText(listing.floor), seats])}。`
+  return `${joinDescription([head, price, decoration, listing.floor, seats])}。`
 }
 
 /** 「4.25–8.50」：两端相同只写一个数。 */

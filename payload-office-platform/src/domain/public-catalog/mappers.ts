@@ -49,6 +49,7 @@ import type {
 import { normalizeCitySlug } from '@/domain/city-site-profile/resolver'
 import { computeUsableArea, deriveSeatRange } from './detail-values'
 import { normalizePublicMediaUrl } from './media-url'
+import { FLOOR_INQUIRY_TEXT, toPublicFloor } from './public-floor'
 import { REGISTRATION_CAPABILITY_LABELS } from '@/domain/supply/building'
 import { buildingTypeLabel } from '@/domain/supply/building-type-legacy'
 import {
@@ -754,7 +755,7 @@ export function mapListingCard(raw: unknown): ListingCardViewModel | null {
     title: listing.title,
     price: resolveListingPrice(listing),
     area: listing.area ?? null,
-    floor: listing.floor ?? null,
+    floor: toPublicFloor(listing.floor, listingTotalFloors(listing)).label,
     seats: listing.seats ?? null,
     businessType: publicBusinessType(listing.businessType),
     decorationStatus: listing.decorationStatus ?? null,
@@ -844,7 +845,13 @@ function mapVerification(raw: unknown) {
   }
 }
 
+/** 只供楼层换算；不进卡片 DTO。 */
+function listingTotalFloors(listing: PopulatedListing): unknown {
+  return isObject(listing.building) ? listing.building.totalFloors : null
+}
+
 function mapListingFactGroups(listing: PopulatedListing): readonly FactGroupViewModel[] {
+  const floor = toPublicFloor(listing.floor, listingTotalFloors(listing))
   const details = isObject(listing.spaceDetails) ? listing.spaceDetails : {}
   const costs = isObject(listing.costTerms) ? listing.costTerms : {}
   const usableArea = computeUsableArea(
@@ -866,7 +873,7 @@ function mapListingFactGroups(listing: PopulatedListing): readonly FactGroupView
         fact('套内参考面积', usableArea?.amount ?? null, { suffix: ' ㎡', estimated: usableArea?.estimated === true }),
         fact('得房率', details.efficiencyRate, { suffix: '%' }),
         fact('工位数', seats ? `${seats.min}–${seats.max}` : null, { estimated: seats?.estimated === true }),
-        fact('房源楼层', listing.floor),
+        fact('房源楼层', floor.label ?? (floor.inquire ? FLOOR_INQUIRY_TEXT : null)),
         fact('朝向', details.orientation),
         fact('净层高', details.netCeilingHeight, { suffix: ' m' }),
         fact('可分割', details.isDivisible === true ? '可分割' : details.isDivisible === false ? '不可分割' : null),

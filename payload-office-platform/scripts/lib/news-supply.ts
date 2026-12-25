@@ -2,8 +2,8 @@
  * 资讯日更的取数、快照与对账（OPT-124）：纯函数，`scripts/news/data.ts` 负责联网与写文件。
  *
  * 口径与来源：
- * - 取数走匿名公开 REST（不需要任何生产凭据），条件 = 发布 + 审核通过 + 租赁 + 供给正常，沿用 OPT-118 的
- *   `artifacts/verification/OPT-118/fetch_data.py`。匿名 REST 表达不了「被生效举报冻结」（见 Listings.access.read），
+ * - 取数走 REST，用专用后台账号登录（OPT-130 起不对匿名开放；仍不需要数据库等生产凭据），条件 = 发布 + 审核通过 + 租赁 + 供给正常，沿用 OPT-118 的
+ *   `artifacts/verification/OPT-118/fetch_data.py`。REST 条件表达不了「被生效举报冻结」，
  *   这是一个简化谓词，所以**必须**再和前台对账：前台列表页与区域落地页走的是统一有效供给服务，对得上数字才可信
  *   （`.agent/supply.md`「统计和内容引用不得复制简化谓词」——对账就是这条规则的兜底）。
  * - 价格归一复用 `mappers.ts` 的 `DISPLAY_UNIT_BY_PERIOD_BASIS` / `LEGACY_PRICE`，与 `listing-query-sql.ts` 同一套映射，
@@ -22,8 +22,19 @@ export const LISTING_SUPPLY_FILTER: Readonly<Record<string, string>> = {
   'where[publicationStatus][equals]': 'published',
   'where[reviewStatus][equals]': 'approved',
   'where[businessType][equals]': 'lease',
-  // 待复核（被举报暂停等）的房源前台不展示，但匿名 REST 仍可读，必须排除
+  // 待复核（被举报暂停等）的房源前台不展示，但 REST 仍可读，必须排除
   'where[supplyVisibilityHold][equals]': 'normal',
+}
+
+/**
+ * 公开楼盘条件，与 `getPublicBuildingWhere` 一致。后台账号读得到停用、草稿楼盘，
+ * 不像从前匿名读时由 access 代为收窄，所以要自己带全。
+ */
+export const BUILDING_SUPPLY_FILTER: Readonly<Record<string, string>> = {
+  'where[status][equals]': 'published',
+  'where[operationalStatus][equals]': 'active',
+  'where[city.status][equals]': 'active',
+  'where[district.status][equals]': 'active',
 }
 
 export const LISTING_FIELDS = [
@@ -182,9 +193,9 @@ export function parseEffectiveSupplyExport(raw: unknown): EffectiveSupplyExportS
 }
 
 /**
- * 将匿名 REST 拉到的房源与 `/api/public/effective-supply` 的权威有效 ID 集求交：
+ * 将 REST 拉到的房源与 `/api/public/effective-supply` 的权威有效 ID 集求交：
  * - `matched`：与前台有效供给 100% 一致的房源子集
- * - `excludedIds`：匿名 REST 读得到但被前台精筛排除的房源 ID（如商户服务城市不覆盖或被举报暂停）
+ * - `excludedIds`：REST 读得到但被前台精筛排除的房源 ID（如商户服务城市不覆盖或被举报暂停）
  * - `missingFromRestIds`：权威有效供给里有、但本次 REST 分页未拉到的 ID（如取数窗口内新上架）
  */
 export function filterByEffectiveIds(

@@ -9,7 +9,7 @@
  * - 只新建不覆盖：同 slug 已有文章（含回收站）直接停下。
  * - 两阶段发布：目标为 published 时也先以 draft 入库并读回核验，再 PATCH 切 published 并全项验收；
  *   任一验收失败自动 PATCH 回 draft 止损。
- * - --dry-run：只做检查与只读准备（解析关联、确认 slug 未占用），打印将要提交的字段，不登录、不写。
+ * - --dry-run：只做检查与只读准备（解析关联、确认 slug 未占用），打印将要提交的字段，不写。同样要登录：查关联楼盘需要（OPT-130）。
  * - 输出最后一行是 JSON 结果（id、链接、后台链接、是否回退、验收问题），方便调用方解析。
  */
 import path from 'node:path'
@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 
 import { coverPathFor, loadArticleFiles, selectArticles } from '../lib/article-content'
 import { runArticleChecks } from '../lib/news-check'
-import { executePublish, preparePublish } from '../lib/news-publish'
+import { BOT_CREDENTIALS_HINT, authenticate, executePublish, preparePublish, readBotCredentials } from '../lib/news-publish'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const CONTENT_DIR = path.resolve(here, '../../content/articles')
@@ -45,6 +45,10 @@ async function main() {
   const [article] = selectArticles(loadArticleFiles(CONTENT_DIR), slug)
   const now = new Date()
 
+  const credentials = readBotCredentials(process.env)
+  if (!credentials) throw new Error(`没有发布：${BOT_CREDENTIALS_HINT}`)
+  const token = await authenticate(baseUrl, fetch, credentials)
+
   const report = await runArticleChecks({
     article,
     contentDir: CONTENT_DIR,
@@ -55,7 +59,7 @@ async function main() {
     strict: flag('strict'),
     citySlug,
     now,
-    remote: { baseUrl, fetchImpl: fetch, citySlug },
+    remote: { baseUrl, fetchImpl: fetch, citySlug, token },
   })
   for (const w of report.warnings) log(`! ${w}`)
   if (report.problems.length > 0) {
@@ -63,7 +67,7 @@ async function main() {
     throw new Error(`检查不通过（${report.problems.length} 个问题），没有发布`)
   }
 
-  const plan = await preparePublish({ article, cover: coverPathFor(CONTENT_DIR, slug), status, baseUrl, fetchImpl: fetch, now })
+  const plan = await preparePublish({ article, cover: coverPathFor(CONTENT_DIR, slug), status, baseUrl, fetchImpl: fetch, now, token })
   if (flag('dry-run')) {
     const fields: Record<string, unknown> = { ...plan.data }
     delete fields.content
@@ -72,14 +76,10 @@ async function main() {
     return
   }
 
-  const email = process.env.SBH_BOT_EMAIL
-  const password = process.env.SBH_BOT_PASSWORD
-  if (!email || !password) throw new Error('缺少环境变量 SBH_BOT_EMAIL / SBH_BOT_PASSWORD（专用发稿账号），没有发布')
   const result = await executePublish(plan, {
     baseUrl,
     fetchImpl: fetch,
-    email,
-    password,
+    ...credentials,
     title: article.title,
     coverAlt: article.coverAlt,
     citySlug,

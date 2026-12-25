@@ -4,6 +4,7 @@
  *   pnpm news:check --slug=<slug> --numbers=<numbers.json> [--max-age-hours=36] [--max-length=1800] [--require-facts] [--strict] [--base-url=https://shangban.cc] [--offline]
  *
  * 有任何问题退出码 1，并逐条列出（数字问题带出处与上下文）。规则说明见 scripts/lib/news-check.ts、news-facts.ts 与 news-numbers.ts。
+ * 文章关联了楼盘（relatedBuildings）时要设 SBH_BOT_EMAIL / SBH_BOT_PASSWORD：楼盘接口只对后台账号开放（OPT-130）。
  * --offline：跳过线上核对（关联是否存在、站内链接是否 200），只在没网时用；发布脚本不会跳过。
  */
 import path from 'node:path'
@@ -11,6 +12,7 @@ import { fileURLToPath } from 'node:url'
 
 import { loadArticleFiles, selectArticles } from '../lib/article-content'
 import { runArticleChecks } from '../lib/news-check'
+import { authenticate, readBotCredentials } from '../lib/news-publish'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const CONTENT_DIR = path.resolve(here, '../../content/articles')
@@ -32,6 +34,11 @@ async function main() {
   const maxLength = maxLengthRaw === undefined ? 1800 : Number(maxLengthRaw)
   if (!Number.isFinite(maxLength) || maxLength < 0) throw new Error(`--max-length 必须是非负数字，得到 ${String(maxLengthRaw)}`)
 
+  const offline = flag('offline')
+  const needsLogin = !offline && (article.relatedBuildings ?? []).length > 0
+  const credentials = needsLogin ? readBotCredentials(process.env) : null
+  const token = credentials ? await authenticate(baseUrl, fetch, credentials) : undefined
+
   const report = await runArticleChecks({
     article,
     contentDir: CONTENT_DIR,
@@ -42,7 +49,7 @@ async function main() {
     strict: flag('strict'),
     citySlug,
     now: new Date(),
-    remote: flag('offline') ? null : { baseUrl, fetchImpl: fetch, citySlug },
+    remote: offline ? null : { baseUrl, fetchImpl: fetch, citySlug, token },
   })
   // biome-ignore lint/suspicious/noConsole: CLI script
   const log = (...args: unknown[]) => console.log('[news:check]', ...args)

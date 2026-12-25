@@ -36,13 +36,19 @@ function docsOf(body: unknown): Array<Record<string, unknown>> {
   return Array.isArray(docs) ? (docs as Array<Record<string, unknown>>) : []
 }
 
-/** 用公开 REST 把关联 slug 换成 id（只读，不需要登录）。 */
-export function publicSlugLookup(baseUrl: string, fetchImpl: Fetch): SlugLookup {
+/**
+ * 用 REST 把关联 slug 换成 id（只读）。
+ * 行政区 / 商圈匿名可读；楼盘接口只对后台账号开放（OPT-130），没有 token 就直接说清楚，不去撞 403。
+ */
+export function restSlugLookup(baseUrl: string, fetchImpl: Fetch, token?: string): SlugLookup {
   return async (kind, slug) => {
+    if (kind === 'building' && !token) throw new Error(`查询楼盘 ${slug} 需要登录：${BOT_CREDENTIALS_HINT}`)
     const params = new URLSearchParams({ 'where[slug][equals]': slug, limit: '1', depth: '0' })
     // 只认行政区 / 商圈，与 Articles.relatedDistricts 的 filterOptions 一致
     if (kind === 'location') params.set('where[type][in]', 'district,business_area')
-    const body = await json(await fetchImpl(`${baseUrl}/api/${kind === 'location' ? 'locations' : 'buildings'}?${params.toString()}`), `查询${slug}`)
+    const url = `${baseUrl}/api/${kind === 'location' ? 'locations' : 'buildings'}?${params.toString()}`
+    const init = kind === 'building' ? { headers: { Authorization: `JWT ${token}` } } : undefined
+    const body = await json(await fetchImpl(url, init), `查询${slug}`)
     const id = docsOf(body)[0]?.id
     return typeof id === 'number' ? id : null
   }
@@ -111,6 +117,26 @@ export async function verifySession(baseUrl: string, fetchImpl: Fetch, token: st
   )
   const user = (body as { user?: unknown }).user
   if (!user || typeof user !== 'object') throw new Error('登录会话校验失败：/api/users/me 返回 user 为 null')
+}
+
+export const BOT_CREDENTIALS_HINT = '请在执行环境设置 SBH_BOT_EMAIL / SBH_BOT_PASSWORD（专用发稿账号）'
+
+export type BotCredentials = Readonly<{ email: string; password: string }>
+
+/** 专用账号只从环境变量取；两个都没设返回 null，只设一个按配置错误处理。 */
+export function readBotCredentials(env: Readonly<Record<string, string | undefined>>): BotCredentials | null {
+  const email = env.SBH_BOT_EMAIL
+  const password = env.SBH_BOT_PASSWORD
+  if (!email && !password) return null
+  if (!email || !password) throw new Error(`SBH_BOT_EMAIL / SBH_BOT_PASSWORD 只设了一个。${BOT_CREDENTIALS_HINT}`)
+  return { email, password }
+}
+
+/** 登录并确认会话有效。 */
+export async function authenticate(baseUrl: string, fetchImpl: Fetch, credentials: BotCredentials): Promise<string> {
+  const token = await login(baseUrl, fetchImpl, credentials.email, credentials.password)
+  await verifySession(baseUrl, fetchImpl, token)
+  return token
 }
 
 export type UploadedCover = Readonly<{ id: number; url: string | null }>
@@ -211,10 +237,12 @@ export async function preparePublish(input: Readonly<{
   baseUrl: string
   fetchImpl: Fetch
   now: Date
+  /** 专用账号 token：查楼盘必须有；有它时查重也能看到草稿与回收站 */
+  token?: string
 }>): Promise<PublishPlan> {
-  const { article, baseUrl, fetchImpl } = input
-  const related = await resolveRelated(article, publicSlugLookup(baseUrl, fetchImpl))
-  const existing = await findArticleBySlug(baseUrl, fetchImpl, article.slug)
+  const { article, baseUrl, fetchImpl, token } = input
+  const related = await resolveRelated(article, restSlugLookup(baseUrl, fetchImpl, token))
+  const existing = await findArticleBySlug(baseUrl, fetchImpl, article.slug, token)
   if (existing) throw new Error(`slug「${article.slug}」已被文章 #${existing.id}（${existing.status}）占用：只新建不覆盖，改稿请走后台`)
   const draftData = toArticleData(article, { status: 'draft', now: input.now })
   const publishedAt = input.status === 'published' ? (article.publishedAt ?? input.now.toISOString()) : (article.publishedAt ?? null)
@@ -253,13 +281,9 @@ export async function executePublish(
 ): Promise<PublishResult> {
   const { baseUrl, fetchImpl } = input
   const citySlug = input.citySlug ?? 'shanghai'
-  const authenticate = async () => {
-    const t = await login(baseUrl, fetchImpl, input.email, input.password)
-    await verifySession(baseUrl, fetchImpl, t)
-    return t
-  }
+  const relogin = () => authenticate(baseUrl, fetchImpl, { email: input.email, password: input.password })
 
-  let token = await authenticate()
+  let token = await relogin()
   const uploaded = plan.cover ? await uploadCover(baseUrl, fetchImpl, token, plan.cover, input.coverAlt ?? input.title) : null
   const coverImage = uploaded?.id ?? null
   const coverUrl = uploaded?.url ?? null
@@ -300,7 +324,7 @@ export async function executePublish(
       token,
       created.id,
       { status: 'published', ...(plan.publishedAt ? { publishedAt: plan.publishedAt } : {}) },
-      authenticate,
+      relogin,
     )
     token = patched.token
     finalStatus = patched.status
@@ -350,7 +374,7 @@ export async function executePublish(
     // 验收任一项失败 → 自动回退 draft 止损
     if (verifyProblems.length > 0 && finalStatus === 'published') {
       try {
-        const reverted = await patchArticleStatus(baseUrl, fetchImpl, token, created.id, { status: 'draft' }, authenticate)
+        const reverted = await patchArticleStatus(baseUrl, fetchImpl, token, created.id, { status: 'draft' }, relogin)
         finalStatus = reverted.status
         rolledBackToDraft = finalStatus === 'draft'
       } catch (rollbackError) {

@@ -13,7 +13,7 @@
 - 发布模式：先过发布前全部校验，再调用 `news:publish` 自动完成「`draft` 入库读回 → `PATCH published` → 全项前台验收 → 任一不通过自动回退 `draft`」。
 
 ## 红线（违反任一条立即停止）
-1. **不读、不 `source` 任何 `.env*` 文件，不直连数据库，不写 SQL**。发布凭据仅由执行环境注入的 `SBH_BOT_EMAIL` / `SBH_BOT_PASSWORD` 经 `pnpm news:publish` 在内存中使用，严禁将密码或 token 写入报告、队列或临时文件。
+1. **不读、不 `source` 任何 `.env*` 文件，不直连数据库，不写 SQL**。发布凭据仅由执行环境注入的 `SBH_BOT_EMAIL` / `SBH_BOT_PASSWORD` 经 `pnpm news:data` / `news:check` / `news:publish` 在内存中使用，严禁将密码或 token 写入报告、队列或临时文件。
 2. **文件写入白名单**：仅允许新建或修改以下路径，**不执行 `git add / commit / push`，不切换分支**：
    - `$ROOT/payload-office-platform/content/articles/<slug>.md`
    - `$ROOT/payload-office-platform/content/articles/covers/<slug>.jpg`
@@ -31,7 +31,7 @@
    - 否则按顺序取第一个 `[ ]`，跳过带 `⛔` 的条目；
    - **禁止擅自消费「候选」区条目**；若正式队列已无可用 `[ ]`，写明原因并输出失败/队列耗尽报告后停止。
 2. 查重：对照 `content/articles/*.md` 与 `https://shangban.cc/api/articles?limit=200&depth=0` 标题。若角度重合则收窄切口；实在收窄不出新角度则标记说明并停止，写报告。
-3. 确认本篇关联的行政区/商圈与楼盘 `slug`（可在 `/api/locations`、`/api/buildings` 查到，且关联楼盘须有在租房源），写入 frontmatter 的 `relatedDistricts` 与 `relatedBuildings`。
+3. 确认本篇关联的行政区/商圈与楼盘 `slug`（区域可在 `/api/locations` 查到；楼盘 `slug` 从第 2 步取数得到的 `raw/buildings.json` 或前台楼盘页网址里取，`/api/buildings` 已不对匿名开放；关联楼盘须有在租房源），写入 frontmatter 的 `relatedDistricts` 与 `relatedBuildings`。
 
 ## 第 2 步：取数与同口径对账
 ```bash
@@ -40,7 +40,7 @@ arch -arm64 pnpm news:data \
   --out=$ROOT/artifacts/news/<YYYY-MM-DD>-<slug>/raw \
   --archive=$ROOT/artifacts/news/_snapshots
 ```
-- `news:data` 会优先向 `/api/public/effective-supply` 对齐权威有效供给 ID 集（自动剔除匿名 REST 多余条目），并生成 `snapshot.json` 与 `reconcile.json`，再与前台列表页和落地页逐项对账。
+- `news:data` 会优先向 `/api/public/effective-supply` 对齐权威有效供给 ID 集（自动剔除 REST 多余条目），并生成 `snapshot.json` 与 `reconcile.json`，再与前台列表页和落地页逐项对账。
 - **退出码非 0 → 立即停止**，在失败报告中贴出 `reconcile.json` 关键差异（若怀疑取数窗口内房源变动，最多隔 3 分钟重跑一次）。
 - 在 `$ROOT/artifacts/news/<YYYY-MM-DD>-<slug>/` 编写 `analyze.py`，只读本篇 `raw/{listings,buildings,locations}.json`，输出 `numbers.json`：
   - 顶层 `asOf` 沿用 `raw/snapshot.json` 的 `asOf`；

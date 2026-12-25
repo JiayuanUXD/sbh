@@ -575,7 +575,8 @@ const LISTING_CARD_SELECT = {
 } satisfies ListingsSelect<true>;
 
 const LISTING_CARD_POPULATE = {
-  buildings: BUILDING_SUMMARY_SELECT,
+  // totalFloors 只用来把精确楼层换算成高 / 中 / 低层（public-floor.ts），不进 DTO
+  buildings: { ...BUILDING_SUMMARY_SELECT, totalFloors: true },
   ...BUILDING_SUMMARY_POPULATE,
   merchants: LISTING_SCAN_POPULATE.merchants,
 } satisfies PopulateType;

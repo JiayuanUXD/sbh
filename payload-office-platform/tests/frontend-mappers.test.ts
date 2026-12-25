@@ -830,6 +830,7 @@ describe('mapListingDetail', () => {
   it('公开事实覆盖 P0 房源楼层、装修、入驻、租期、付款和核验更新时间', () => {
     const detail = mapListingDetail({
       ...LISTING_MONTHLY_STANDARD,
+      building: { ...BUILDING_JINGAN_CENTER, totalFloors: 32 },
       floor: '18F',
       decorationStatus: 'fully_fitted',
       availableFrom: '2026-08-01T00:00:00.000Z',
@@ -843,7 +844,7 @@ describe('mapListingDetail', () => {
     })
     const facts = detail?.factGroups.flatMap((group) => group.facts) ?? []
     expect(facts).toEqual(expect.arrayContaining([
-      expect.objectContaining({ label: '房源楼层', value: '18F' }),
+      expect.objectContaining({ label: '房源楼层', value: '中层' }),
       expect.objectContaining({ label: '装修', value: '拎包入住' }),
       expect.objectContaining({ label: '可入驻日期', value: '2026-08-01T00:00:00.000Z' }),
       expect.objectContaining({ label: '最短租期', value: '24 个月' }),
@@ -852,6 +853,21 @@ describe('mapListingDetail', () => {
       expect.objectContaining({ label: '信息核验时间', value: '2026-07-20T00:00:00.000Z' }),
       expect.objectContaining({ label: '价格核验时间', value: '2026-07-21T00:00:00.000Z' }),
     ]))
+  })
+
+  it('精确楼层不进任何公开 DTO（OPT-130）：有总楼层给档位，没有则卡片留空、详情引导咨询', () => {
+    const withTotal = { ...LISTING_MONTHLY_STANDARD, floor: '27F', building: { ...BUILDING_JINGAN_CENTER, totalFloors: 32 } }
+    expect(mapListingCard(withTotal)?.floor).toBe('高层')
+    expect(mapListingDetail(withTotal)?.floor).toBe('高层')
+
+    const withoutTotal = { ...LISTING_MONTHLY_STANDARD, floor: '27F', building: { ...BUILDING_JINGAN_CENTER, totalFloors: null } }
+    expect(mapListingCard(withoutTotal)?.floor).toBeNull()
+    const facts = mapListingDetail(withoutTotal)?.factGroups.flatMap((group) => group.facts) ?? []
+    expect(facts.find((item) => item.label === '房源楼层')?.value).toBe('咨询具体楼层')
+
+    for (const raw of [withTotal, withoutTotal]) {
+      expect(JSON.stringify([mapListingCard(raw), mapListingDetail(raw)])).not.toContain('27F')
+    }
   })
 
   it('在卡片字段上增加画廊、楼盘摘要和富文本说明', () => {
